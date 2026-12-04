@@ -1,0 +1,11 @@
+{
+  "name": "orbital-deception",
+  "version": "0.1.0",
+  "private": true,
+  "description": "轨道诡道：太阳系打击链 · Milestone 1 灰盒原型（单文件 HTML5 Canvas，零依赖）",
+  "scripts": {
+    "test": "node tools/test-sim.js",
+    "solve": "node tools/solve.js",
+    "serve": "python3 -m http.server 8080 --bind 0.0.0.0"
+  }
+}
