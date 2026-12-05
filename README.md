@@ -37,6 +37,8 @@ M2。单文件 HTML5 Canvas，原生 JS，零依赖，零美术资源。双击 `
 
 ```bash
 npm test             # 模拟核心断言（Node，直接从 index.html 抽取 sim-core，不复制代码）
+npm run diag         # M2 体检：第 4 关 高警戒 × 6 副牌 × 棱镜挂法（约 7 秒，只读）
+npm run proto        # M2.5 原型选秀：卫星 / 策反主炮 / 三个候选插件（约 7 秒，内存补丁，index.html 不改）
 npm run solve -- 2   # 解空间求解器：统计第 2 关 裸射 / 只憋气 / 侧抛 的胜局数（可加 fine、KEY=VAL 覆盖常数）
 npm run selftest     # 无头 Chromium 1280×720 打开 index.html?selftest，合成指针事件走完四关全流程
 npm run shots        # 真实鼠标事件走一遍各状态，整页截图存到 .tools-tmp/shots/
