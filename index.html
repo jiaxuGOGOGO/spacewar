@@ -56,7 +56,10 @@ button.go.hunt{border-color:#ffe04a;color:#fff6c8;background:#4a3a06;box-shadow:
 button.hot{border-color:#ff8a3c;color:#ffd9b0;background:#3a1a06;box-shadow:0 0 12px rgba(255,138,60,.35)}
 .card .seg{margin-top:4px}.card .seg button{padding:3px 9px;font-size:12px}
 .card .alert{color:#ffb070;border-left:2px solid #ff8a3c;padding-left:8px;margin:6px 0}
-.card .plugHint{color:#9fb3c8;font-size:12px;margin:4px 0 2px}
+.card .plugHint{color:#9fb3c8;font-size:12px;margin:3px 0 4px}
+.card .loh{color:var(--warn);font-size:12px;margin:8px 0 2px;letter-spacing:1px}
+.card .lor{display:flex;align-items:center;justify-content:space-between;margin-top:4px}.card .lor span{font-size:12px;color:var(--hi);white-space:nowrap}
+.card .lor .seg{margin-top:0}.card .seg button:disabled{opacity:.35;cursor:default}
 </style>
 </head>
 <body>
@@ -138,6 +141,8 @@ const C = Object.freeze({
   WIRE_GLOW: 50, WIRE_COOL: 0.5,  // 明塔每开火 1 tick 从核心多抽一份电（feed +1），不开火每 tick 回落 0.5；任一座抽满 50，整条供电干线烧亮、核心败露
   PROBE_TICKS: 16,                // 伏击炮口转 90° 要 15 tick：有目标在罩下射程内连续 16 tick 都没开火 ⇒ 罩下没有伏击炮
   ALERT_COOL: 1.0, ALERT_OVERHEAT_TICKS: 40,       // 高警戒：明塔散热翻倍、过热后 2 秒就恢复
+  // —— M2.5 · 分导子母弹头（SPLIT）：母舱沿相对航向的偏角弹出一枚轻质子体，动量守恒；子体继承母舱的载荷与实时温度
+  MIRV_V: 0.25, MIRV_MASS: 2, MIRV_HP: 30,
 });
 
 /* ---------- 穹顶洗牌 / 插件 ----------
@@ -146,7 +151,8 @@ const C = Object.freeze({
  */
 const DECKS = Object.freeze(['STV', 'SVT', 'TSV', 'VST', 'TVS', 'VTS']);
 const DECK_TYPE = Object.freeze({ S: 'substation', T: 'trap', V: 'vault' });
-const PLUGINS = Object.freeze({ prism: Object.freeze({ name: '逆向棱镜', stats: Object.freeze({ mirror: 1 }) }) });
+const PLUGINS = Object.freeze({ prism: Object.freeze({ name: '逆向棱镜', stats: Object.freeze({ mirror: 1 }) }),
+  mirv: Object.freeze({ name: '分导子母弹头', stats: Object.freeze({ splits: 1 }) }) });
 const ORIGIN = Object.freeze({ x: 0, y: 0 });     // 公开中心：核心未揭晓时，条令的距离平局决胜改用它，免得排序泄露核心方位
 
 const POD_DEFS = Object.freeze({
@@ -189,6 +195,19 @@ const ACTIONS = Object.freeze({
     s.bodies.push(ball);
     emit('VENT', b.id, { ball: ball.id, ballHeat: ball.heat });
   } }),
+  // 分导：子体 = 同一枚母舱的轻质分身，继承载荷（诱饵分出的仍是无 EMP 的假目标）、实时温度与剩余照明弹燃烧；没有引擎、没有憋气舱
+  SPLIT: Object.freeze({ order: 4, apply: function (s, b, K, emit) {
+    if (!(b.splits > 0)) { emit('KF_VOID', b.id, { action: 'SPLIT', why: 'EMPTY' }); return; }
+    const hd = Math.atan2(b.vy, b.vx) + K.arg, ux = Math.cos(hd), uy = Math.sin(hd), M = b.mass, mb = C.MIRV_MASS, k = C.MIRV_V * (M - mb) / M;
+    const w = mkBody(s.nextId++, 'pod', b.cls, b.x + ux * 0.03, b.y + uy * 0.03, b.vx + ux * k, b.vy + uy * k,
+      { mass: mb, baseHeat: b.baseHeat, heat: b.heat, innerHeatMax: 0, flares: 0, vents: 0, burns: 0, canSilent: 0,
+        rcs: C.BALL_RCS, integrity: C.MIRV_HP, payload: b.payload });
+    w.flareTicks = b.flareTicks; w.parent = b.id;
+    b.vx -= ux * C.MIRV_V * mb / M; b.vy -= uy * C.MIRV_V * mb / M;   // 反冲：总动量守恒
+    b.mass = M - mb; b.splits--;
+    s.bodies.push(w);
+    emit('SPLIT', b.id, { child: w.id });
+  } }),
 });
 
 /* ---------- 关卡 = 纯拓扑数据 ----------
@@ -227,6 +246,18 @@ const LEVELS = deepFreeze([
     // 诱饵 90° 点燃，把 L1 拖到连射、抽电烧亮电缆，顺路擦过 110° 的穹顶；刺客晚 2 秒从 180° 慢速高空入轨待命。最后一击留给玩家
     demo: { launches: { 1: { deg: 90, speed: 0.4, aim: 0, tick: 0 }, 2: { deg: 180, speed: 0.2, aim: 0, tick: 40 } },
       keyframes: [{ id: 1, podId: 1, tick: 35, action: 'FLARE', arg: 0 }] } },
+  // 星环要塞：核心只直连外围咽喉塔 L1 / L2；纵深守卫塔 L3 / L4 经明牌高架干线 [L1,L3] [L2,L4] 串联取电。
+  // 一条支路上串联双塔同时开火，主干电缆按两份电流升温；咽喉塔一灭，下游守卫塔当场断电失明。
+  // 牌池只发 5 副（不发 VTS）：每座穹顶战前仍是三种可能，单舱裸射 0 胜，白板 5 副牌都有宽容正解
+  { id: 5, title: '星环要塞', goal: '级联剪枝', pods: [1, 2], quota: 3, grades: [560, 460, 340, 200],
+    decks: ['STV', 'SVT', 'TSV', 'VST', 'TVS'],
+    nodes: [{ type: 'cloaked', deg: 145 }, { type: 'cloaked', deg: 180 }, { type: 'cloaked', deg: 215 },
+      { type: 'laser', deg: 75 }, { type: 'laser', deg: 285 }, { type: 'laser', deg: 125 }, { type: 'laser', deg: 235 }],
+    edges: [[-1, 3], [-1, 4], [3, 5], [4, 6]],
+    start: { launches: { 1: { deg: 60, speed: 0.3, aim: 0, tick: 0 }, 2: { deg: 180, speed: 0.45, aim: 0, tick: 0 } }, keyframes: [] },
+    // 诱饵 90° 点燃，把 L1 与串联下游的 L3 一起拖进开火、两份电流提前烧亮干线；刺客晚 3 秒从 170° 入轨、阴影里冷憋气待命。最后一击留给玩家
+    demo: { launches: { 1: { deg: 90, speed: 0.3, aim: 0, tick: 0 }, 2: { deg: 170, speed: 0.45, aim: 0, tick: 60 } },
+      keyframes: [{ id: 1, podId: 1, tick: 30, action: 'FLARE', arg: 0 }, { id: 2, podId: 2, tick: 80, action: 'SILENT', arg: 0 }] } },
 ]);
 
 function wrapPi(a) {
@@ -264,7 +295,7 @@ function buildWorld(level, scenario, intel) {
   const lv = typeof level === 'number' ? LEVELS[level - 1] : level, nodes = [], hot = !!(intel && intel.alert);
   let nl = 0, nc = 0;
   for (const d of lv.nodes) if (d.type === 'cloaked') nc++;
-  const deck = nc > 1 ? (DECKS.indexOf(scenario) >= 0 ? scenario : DECKS[0]) : null;
+  const pool = lv.decks || DECKS, deck = nc > 1 ? (pool.indexOf(scenario) >= 0 ? scenario : pool[0]) : null;
   let ci = 0, core = -1, ext = null;
   if (deck || hot) { ext = { cool: hot ? C.ALERT_COOL : C.LASER_COOL, ohTicks: hot ? C.ALERT_OVERHEAT_TICKS : C.OVERHEAT_TICKS }; if (deck) ext.feed = 0; }
   for (let i = 0; i < lv.nodes.length; i++) {
@@ -284,7 +315,7 @@ function buildWorld(level, scenario, intel) {
   const edges = lv.edges.some(function (e) { return e[0] < 0 || e[1] < 0; })
     ? lv.edges.map(function (e) { return [e[0] < 0 ? core : e[0], e[1] < 0 ? core : e[1]]; }) : lv.edges;
   const grid = { capacity: C.POWER_CAP, laserDraw: C.LASER_DRAW, edges: edges, nodes: nodes };
-  if (deck) { grid.deck = true; grid.exposed = false; }
+  if (deck) { grid.deck = true; grid.exposed = false; if (lv.decks) grid.decks = lv.decks; }   // 关卡级牌池（缺省 = 全部 6 副）
   return { tick: 0, nextId: 10, gridDownTick: -1, bodies: [], grid: grid, events: [] };
 }
 /** 玩家已知世界：未探明伪装罩的内容抹成 null、试探计数清零，连向未探明伪装罩的输电线也抹掉（预演器的诚实边界） */
@@ -302,7 +333,7 @@ function cloneNode(n) {
 }
 function cloneState(s) {
   const grid = { capacity: s.grid.capacity, laserDraw: s.grid.laserDraw, edges: s.grid.edges, nodes: s.grid.nodes.map(cloneNode) };
-  if (s.grid.deck) { grid.deck = true; grid.exposed = !!s.grid.exposed; }
+  if (s.grid.deck) { grid.deck = true; grid.exposed = !!s.grid.exposed; if (s.grid.decks) grid.decks = s.grid.decks; }
   return {
     tick: s.tick, nextId: s.nextId, gridDownTick: s.gridDownTick,
     bodies: s.bodies.map(function (b) { return Object.assign({}, b); }),
@@ -412,11 +443,11 @@ function coreOf(nodes) {
   for (const n of nodes) if (n.type === 'substation' || (n.content && n.content.type === 'substation')) return n;
   return null;
 }
-/** 公开信息下各座穹顶还可能是什么。known(n) = 玩家已知的身份或 null；quiet 的穹顶不可能是伏击炮。返回 { 节点号: {类型: 1} } */
-function deckOptions(nodes, known) {
+/** 公开信息下各座穹顶还可能是什么。known(n) = 玩家已知的身份或 null；quiet 的穹顶不可能是伏击炮；pool = 本关牌池（缺省全部 6 副）。返回 { 节点号: {类型: 1} } */
+function deckOptions(nodes, known, pool) {
   const domes = nodes.filter(function (n) { return n.type === 'cloaked'; }), out = {};
   for (const n of domes) out[n.id] = {};
-  for (const d of DECKS) {
+  for (const d of pool || DECKS) {
     let ok = true;
     for (let i = 0; i < domes.length && ok; i++) {
       const t = DECK_TYPE[d[i]], k = known(domes[i]);
@@ -427,8 +458,8 @@ function deckOptions(nodes, known) {
   return out;
 }
 /** 三选二推理：在所有合法排列里身份唯一的未揭晓穹顶，当场揭晓（只用公开信息推理，答案与真实内容必然一致） */
-function deduce(nodes, emit) {
-  const opt = deckOptions(nodes, function (n) { return n.revealed && n.content ? n.content.type : null; });
+function deduce(nodes, emit, pool) {
+  const opt = deckOptions(nodes, function (n) { return n.revealed && n.content ? n.content.type : null; }, pool);
   for (const n of nodes) {
     if (n.type !== 'cloaked' || n.revealed || !n.content) continue;
     const ks = Object.keys(opt[n.id]);
@@ -438,6 +469,12 @@ function deduce(nodes, emit) {
 
 /* ---------- 单 tick 推进 ---------- */
 function findBody(s, id) { for (const b of s.bodies) if (b.id === id) return b; return null; }
+/** 串联支路电流：塔 id 自己在开火算 1，再加上沿塔间干线 [上游, 下游] 往下游所有正在开火的塔 */
+function branchFiring(nodes, edges, id, depth) {
+  let k = nodes[id].laser.firing ? 1 : 0;
+  if (depth < 8) for (const e of edges) if (e[0] === id && nodes[e[1]].type === 'laser') k += branchFiring(nodes, edges, e[1], depth + 1);
+  return k;
+}
 
 function applyKeyframe(s, K, emit) {
   const b = findBody(s, K.podId);
@@ -563,7 +600,16 @@ function simulateTick(prev, cmds) {
   // 7) 电网连通性：自核心沿存活节点广度优先。已知世界里核心还藏在未知罩下：明塔照常带电，永不判定断网
   const sub = coreOf(nodes);
   for (const n of nodes) n.powered = !sub && n.alive && n.type !== 'cloaked';
-  if (!sub) { /* 预演器的诚实边界：不知道核心在哪，就不判定断网 */ }
+  if (!sub) {
+    // 预演器的诚实边界：不知道核心在哪，就不判定断网。但明牌可见的塔间串联干线 [上游, 下游] 照常传电：
+    // 下游塔只从上游塔取电，上游塔被 EMP 打掉，下游塔在预演里同样熄灭（无串联的关卡里这段什么也不改）
+    for (const e of s.grid.edges) if (nodes[e[0]].type === 'laser' && nodes[e[1]].type === 'laser') nodes[e[1]].powered = false;
+    let grew = true;
+    while (grew) {
+      grew = false;
+      for (const e of s.grid.edges) { const a = nodes[e[0]], b2 = nodes[e[1]]; if (a.powered && b2.alive && !b2.powered && b2.type === 'laser') { b2.powered = true; grew = true; } }
+    }
+  }
   else if (sub.alive) {
     sub.powered = true; let grew = true;
     while (grew) {
@@ -601,7 +647,12 @@ function simulateTick(prev, cmds) {
       for (const a of plan.assign) if (a.towerId === n.id) tgt = findBody(s, a.bodyId);
       stepLaser(n, L, tgt, tgt ? cinfo[tgt.id] : null, emit, hits);
     }
-    if (L.feed !== undefined) L.feed = L.firing ? L.feed + 1 : Math.max(0, L.feed - C.WIRE_COOL);     // 开火就从核心抽电：供电干线升温
+  }
+  // 开火就从核心抽电：供电干线升温。一条支路上的电流 = 这座塔及其串联下游里正在开火的塔数（串联关系明牌可见，预演与实战一致）
+  for (const n of nodes) {
+    if (n.type !== 'laser' || n.laser.feed === undefined) continue;
+    const amp = branchFiring(nodes, s.grid.edges, n.id, 0);
+    n.laser.feed = amp > 0 ? n.laser.feed + amp : Math.max(0, n.laser.feed - C.WIRE_COOL);
   }
   // 电缆烧亮：任一明塔抽电累计到 WIRE_GLOW，整条供电干线亮起。已知世界里同样在计数：预演知道【何时】败露，不知道【哪一座】
   if (s.grid.deck && !s.grid.exposed) {
@@ -631,7 +682,7 @@ function simulateTick(prev, cmds) {
       if (sense([n], bodies, C.TRAP_RANGE).length > 0) { if (++n.probe >= C.PROBE_TICKS) { n.quiet = true; emit('QUIET', n.id, null); } }
       else n.probe = 0;
     }
-    if (s.events.some(function (e) { return e.type === 'REVEAL' || e.type === 'QUIET'; })) deduce(nodes, emit);
+    if (s.events.some(function (e) { return e.type === 'REVEAL' || e.type === 'QUIET'; })) deduce(nodes, emit, s.grid.decks);
   }
 
   // 11) 击毁结算
@@ -694,14 +745,24 @@ function ballistic(init, cmds, podId) {
   const own = { launches: cmds.launches.filter(function (L) { return L.podId === podId; }),
     keyframes: cmds.keyframes.filter(function (K) { return K.podId === podId; }) };
   if (!own.launches.length) return { type: 'NONE', angle: 0, tick: 0 };
-  const t0 = own.launches[0].tick;
+  const t0 = own.launches[0].tick, kids = {}, order = [];
+  let res = null;
   while (s.tick < C.MAX_TICKS) {
     s = simulateTick(s, own);
-    for (const e of s.events) if (e.subject === podId && (e.type === 'EMP_HIT' || e.type === 'IMPACT' || e.type === 'ESCAPE'))
-      return { type: e.type === 'ESCAPE' ? 'ESCAPE' : 'GROUND', angle: e.cause ? e.cause.angle : 0, tick: e.tick };
-    if (s.tick > t0 + 1 && !findBody(s, podId)) break;
+    for (const e of s.events) {
+      if (e.type === 'SPLIT' && e.subject === podId) { kids[e.cause.child] = null; order.push(e.cause.child); }    // 分导子体：同一条几何，单独记它的落点
+      else if (e.type === 'EMP_HIT' || e.type === 'IMPACT' || e.type === 'ESCAPE') {
+        const r = { type: e.type === 'ESCAPE' ? 'ESCAPE' : 'GROUND', angle: e.cause ? e.cause.angle : 0, tick: e.tick };
+        if (e.subject === podId && !res) res = r;
+        else if (kids[e.subject] === null) { r.id = e.subject; kids[e.subject] = r; }
+      }
+    }
+    if (!res && s.tick > t0 + 1 && !findBody(s, podId)) res = { type: 'NONE', angle: 0, tick: s.tick };
+    if (res && order.every(function (k) { return kids[k]; })) break;
   }
-  return { type: 'NONE', angle: 0, tick: s.tick };
+  res = res || { type: 'NONE', angle: 0, tick: s.tick };
+  if (order.length) res.kids = order.map(function (k) { return kids[k] || { type: 'NONE', angle: 0, tick: s.tick, id: k }; });
+  return res;
 }
 
 /* ---------- 断电后的搜刮规则（纯函数，冻结盘面上结算，不推进时间） ----------
@@ -717,7 +778,7 @@ function harvestKind(n, H, world) {
   if (n.type !== 'cloaked') return n.type;
   if (n.revealed || H.opened[n.id]) return n.content.type;
   if (world && world.grid.deck) {
-    const ks = Object.keys(deckOptions(world.grid.nodes, function (m) { return m.revealed || H.opened[m.id] ? m.content.type : null; })[n.id]);
+    const ks = Object.keys(deckOptions(world.grid.nodes, function (m) { return m.revealed || H.opened[m.id] ? m.content.type : null; }, world.grid.decks)[n.id]);
     if (ks.length === 1) return ks[0];
   }
   return 'unknown';
@@ -819,22 +880,26 @@ const ACT = {
   VENT: { ch: '抛', name: '侧抛废热球', tip: '排空废热；热球引走炮口，反冲让你拐弯', col: '#ff9a3c', dir: true, cap: 'vents' },
   FLARE: { ch: '闪', name: '点燃诱饵弹', tip: '6 秒内成为全场最亮的目标，把炮口骗过来', col: '#ffb14a', dir: false, cap: 'flares' },
   BURN: { ch: '推', name: '点火变轨', tip: '改变航向；喷口高温会暴露自己', col: '#ffe04a', dir: true, cap: 'burns' },
+  SPLIT: { ch: '分', name: '分导子体', tip: '弹出一枚同载荷、同温度的子体，母舱反冲变轨', col: '#7ff0d0', dir: true, cap: 'splits' },
 };
-const POD_ACTIONS = { decoy: ['FLARE', 'BURN'], assassin: ['SILENT', 'VENT', 'BURN'] };
+const POD_ACTIONS = { decoy: ['FLARE', 'BURN', 'SPLIT'], assassin: ['SILENT', 'VENT', 'BURN', 'SPLIT'] };     // 分导只在挂了分导的母舱上出现
+const PLUG_UI = { prism: { icon: '💎', name: '逆向棱镜', short: '棱镜', hint: '棱镜：反烧炮塔加速过热（挂诱饵可能未烧亮电缆先烧瘫塔）' },
+  mirv: { icon: '🛰️', name: '分导子母弹头', short: '分导', hint: '分导：途中分出一枚同载荷、同温度的子体（诱饵分出的仍是假目标）' } };
 const POD_NAME = { 1: '诱饵舱', 2: '刺客舱' };
 const LEVEL_TEXT = {
   1: { goal: '让刺客舱的 EMP 砸中主变电站', tips: ['拖轨道环上的<b>发射点</b>换位置，拖<b>箭头尖</b>改方向和力度', '引力会把轨迹拉弯；落点靠近建筑时会被轻轻吸过去', '地表亮起「预计瘫痪 ⚡ 主变电站」就可以发射'] },
   2: { goal: '摸黑绕过两座激光塔，砸中主变电站', tips: ['母舱身边的<b>感知圈</b>碰到带电建筑，就会被看见', '点一下轨迹放一颗<b>憋</b>：感知圈缩小，但废热 4 秒憋满', '憋满前再放一颗<b>抛</b>：热球引走炮口，反冲帮你拐弯'] },
   3: { goal: '用诱饵骗开炮口，再砸中主变电站', tips: ['电网同时只带得动 <b>2</b> 座塔；塔连射 4 秒就过热冒烟', '给诱饵舱放一颗<b>闪</b>，把炮口骗过去烧到过热', '悬停任意轨迹，能看到同一时刻另一枚母舱在哪', '闯进<b>未知伪装罩</b>之后的预演只是猜测'] },
   4: { goal: '逼出藏在穹顶下的主变电站，再亲手一击断网', tips: ['三座穹顶下各是 主变电站 / 伏击炮 / 金库，每局洗牌', '塔连续开火，地下电缆就升温发光；烧满会照亮真核心', '核心一败露就<b>猎杀定格</b>：按住刺客舱拖出最后一击', '有东西在罩下待满 0.8 秒没挨打，那座就不是伏击炮'] },
+  5: { goal: '剪断咽喉塔，或逼出核心亲手斩首', tips: ['L3 / L4 不直连核心：只沿高架干线从 L1 / L2 取电', '同一条支路上两座塔一起开火，干线烧亮得更快', '咽喉塔一瘫，下游的塔当场断电、看不见你', '挂上<b>分导</b>：途中分出子弹头，先剪咽喉再斩首'] },
 };
 const KIND_NAME = { trap: '伏击炮', vault: '金库', substation: '主变电站' };
 const DEATH_EV = { KILL: 1, IMPACT: 1, EMP_HIT: 1, ESCAPE: 1 };
 const ARROW_K = 3.6, VIEW_R = 5.05;
 const REDUCED = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 
-const G = { level: 1, scenario: 'R', secret: 'B', plans: {}, plan: null, career: { funds: 0, plugins: 0, prism: false }, phase: 'PLAN',
-  alert: false, plug: 0, forceDeck: null, hunt: null, coreId: -1,
+const G = { level: 1, scenario: 'R', secret: 'B', plans: {}, plan: null, career: { funds: 0, plugins: 0, prism: false, mirv: false, vaulted: {} }, phase: 'PLAN',
+  alert: false, mount: {}, forceDeck: null, hunt: null, coreId: -1,
   hit: { launch: {}, kfs: [], deaths: [], chips: [] } };
 const V = { w: 0, h: 0, cx: 0, cy: 0, sc: 1, half: 1, dpr: 1, tw: 0, th: 0 };
 let drag = null, hover = null, dirty = false, chromeKey = '', frames = 0;
@@ -843,7 +908,21 @@ const tsec = function (t) { return (t / C.TPS).toFixed(1) + ' 秒'; };
 const clamp = function (v, a, b) { return v < a ? a : v > b ? b : v; };
 const wx = function (x) { return V.cx + x * V.sc; }, wy = function (y) { return V.cy - y * V.sc; };
 const lv = function () { return LEVELS[G.level - 1]; };
-const bodyName = function (id) { return POD_NAME[id] || '废热球'; };
+const bodyName = function (id) {
+  if (POD_NAME[id]) return POD_NAME[id];
+  const tr = G.tracks && G.tracks[id]; if (tr && tr.parent) return tr.cls === 'decoy' ? '子诱饵' : 'EMP 子弹头';
+  return '废热球';
+};
+/* ---------- 战前挂载：每种插件一局只有一件，每枚母舱最多挂一件 ---------- */
+function plugAvail() { return { prism: !!G.career.prism || G.level === 5, mirv: !!G.career.mirv }; }   // 直接跳到第 5 关：保底开放前序登场的棱镜
+function mountOf(id) { const m = G.deck ? G.mount[id] : null; return m && plugAvail()[m] ? m : null; }
+function capOf(id, a) { const A = ACT[a]; return a === 'SPLIT' ? (mountOf(id) === 'mirv' ? 1 : 0) : A.cap ? PODS[id][A.cap] : 0; }
+function setMount(plug, pod) {
+  for (const id of [1, 2]) if (G.mount[id] === plug) G.mount[id] = null;
+  if (pod) G.mount[pod] = plug;                                  // 换挂：这枚母舱原来那件被替下
+  G.plan.keyframes = G.plan.keyframes.filter(function (k) { return k.action !== 'SPLIT' || mountOf(k.podId) === 'mirv'; });
+  if (G.sel !== null && !G.plan.keyframes.some(function (k) { return k.id === G.sel; })) G.sel = null;
+}
 const esc = function (s) { return String(s).replace(/[&<>]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]; }); };
 
 /* ---------- 诚实边界：伪装罩内容只在探明 / 炸开后可读 ---------- */
@@ -874,15 +953,16 @@ function clonePlan(p) {
   let seq = 1; for (const k of ks) if (k.id >= seq) seq = k.id + 1;
   return { seq: seq, launches: JSON.parse(JSON.stringify(p.launches)), keyframes: ks };
 }
-/** 当前生效的计划：棱镜只在高警戒局、且已夺得时才挂上；猎杀定格里补上那颗最后一击 */
+/** 当前生效的计划：战前挂载的插件挂到母舱上；猎杀定格里补上最后一击（点火 / 侧抛 / 分导可以同拍组合） */
+const HUNT_ACTS = ['BURN', 'VENT', 'SPLIT'];
 function planNow() {
   const p = { launches: {}, keyframes: G.plan.keyframes.slice() };
   for (const id in G.plan.launches) {
     const l = Object.assign({}, G.plan.launches[id]); delete l.plug;
-    if (G.alert && G.career.prism && G.plug === +id) l.plug = 'prism';
+    const m = mountOf(+id); if (m) l.plug = m;
     p.launches[id] = l;
   }
-  if (G.hunt && G.hunt.kf) p.keyframes.push(G.hunt.kf);
+  if (G.hunt) for (const a of HUNT_ACTS) if (G.hunt.kfs[a]) p.keyframes.push(G.hunt.kfs[a]);
   return p;
 }
 function commands(skipKfId) { return OD.compilePlan(planNow(), lv(), skipKfId); }
@@ -896,7 +976,7 @@ function buildTracks(tl) {
     const inFog = function (b) { return b.inBlind && fog.some(function (n) { return (b.x - n.x) * (b.x - n.x) + (b.y - n.y) * (b.y - n.y) <= n.cloakRadius * n.cloakRadius; }); };
     for (const b of s.bodies) {
       if (!b.alive && b.deathTick !== t) continue;
-      const tr = tracks[b.id] || (tracks[b.id] = { id: b.id, kind: b.kind, cls: b.cls, t0: t, pts: [], death: -1 });
+      const tr = tracks[b.id] || (tracks[b.id] = { id: b.id, kind: b.kind, cls: b.cls, parent: b.parent || 0, t0: t, pts: [], death: -1 });
       tr.pts.push({ x: b.x, y: b.y, vx: b.vx, vy: b.vy, det: b.alive ? b.detected : 0, blind: inFog(b), heat: b.heat, lit: b.lit,
         silent: b.silent, inner: b.innerHeatMax ? b.innerHeat / b.innerHeatMax : 0, hp: b.integrity / b.maxIntegrity, r: OD.detectRadius(b) });
       if (!b.alive) tr.death = t;
@@ -921,6 +1001,10 @@ function aimInfo(b, nodes) {                // 弹道落点 → 会瘫痪哪些�
   }
   return { angle: b.angle, tick: b.tick, victims: victims, near: near, off: nd };
 }
+function addAim(id, r) {                    // 母舱落点 + 分导子体的落点（子体同样是 EMP 战斗部时）
+  G.aim[id] = aimInfo(r, G.aimNodes);
+  if (r.kids) r.kids.forEach(function (k, i) { const a = aimInfo(k, G.aimNodes); if (a) { a.kidOf = id; a.bodyId = k.id; G.aim[id + 'k' + i] = a; } });
+}
 function recompute() {
   // 确定性地平线：闯进未知伪装罩，或电缆烧亮、核心败露（之后条令的平局决胜会改用真实核心位置）——两者先到者
   const horizonOf = function (tl, from) {
@@ -932,14 +1016,14 @@ function recompute() {
     G.tl = r.history; G.preOutcome = r.outcome; G.horizon = horizonOf(G.tl, 1);
     G.exposeAt = -1; for (const s of G.tl) for (const e of s.events) if (e.type === 'CORE_EXPOSE' && G.exposeAt < 0) G.exposeAt = e.tick;
     G.aim = {}; G.aimNodes = G.known0.grid.nodes;
-    for (const id of lv().pods) if (PODS[id].payload === 'emp') G.aim[id] = aimInfo(OD.ballistic(G.known0, cmds, id), G.aimNodes);
+    for (const id of lv().pods) if (PODS[id].payload === 'emp') addAim(id, OD.ballistic(G.known0, cmds, id));
   } else if (G.phase === 'HUNT') {                   // 猎杀定格：历史锁死，只从定格帧的已知世界往后预演
     const H = G.hunt, cmds = commands(), r = OD.runMission(H.known, cmds, true);
     G.tl = G.real.slice(0, H.t0).concat(r.history); G.preOutcome = r.outcome; G.horizon = horizonOf(G.tl, H.t0 + 1);
     const s0 = H.known, inside = s0.bodies.some(function (b) { return b.alive && s0.grid.nodes.some(function (n) {   // 定格那一拍已经身处未知罩内：下一拍起就只是推测
       return n.type === 'cloaked' && !n.revealed && (b.x - n.x) * (b.x - n.x) + (b.y - n.y) * (b.y - n.y) <= n.cloakRadius * n.cloakRadius; }); });
     if (inside) G.horizon = H.t0 + 1;
-    G.aim = {}; G.aimNodes = H.known.grid.nodes; G.aim[2] = aimInfo(OD.ballistic(H.known, cmds, 2), G.aimNodes);
+    G.aim = {}; G.aimNodes = H.known.grid.nodes; addAim(2, OD.ballistic(H.known, cmds, 2));
   }
   const core = OD.coreOf(G.tl[G.tl.length - 1].grid.nodes);
   G.coreId = core && (core.type !== 'cloaked' || core.revealed) ? core.id : -1;   // 预演里核心还藏着：-1，一句话死因不剧透
@@ -968,15 +1052,18 @@ function deathText(d, fut) {
   }
   if (e.type === 'ESCAPE') return B + will + '飞出战区';
   if (e.type === 'IMPACT') return B + will + '坠地' + (e.subject < 10 ? '（它没有战斗部）' : '');
-  if (d.hit) return 'EMP ' + will + '命中主变电站，全网断电';
+  const E = G.tracks[e.subject] && G.tracks[e.subject].parent ? 'EMP 子弹头' : 'EMP ';
+  if (d.hit) return E + will + '命中主变电站，全网断电';
   const names = c.victims.map(function (i) { return nodeLabel(G.tl[0].grid.nodes[i]); }).join('、');
+  const sA = G.tl[e.tick], sB = G.tl[e.tick - 1], cut = sA && sB ? sA.grid.nodes.filter(function (n) { return n.type === 'laser' && n.alive && !n.powered && sB.grid.nodes[n.id].powered; }).map(function (n) { return n.name; }) : [];
+  if (d.part && cut.length) return E + (fut ? '会' : '') + '瘫痪' + names + '：下游 ' + cut.join('、') + ' 当场断电';
   if (G.coreId < 0) {
-    if (fut) return d.part ? 'EMP 会砸中' + names + '：是不是核心，实战才知道' : 'EMP 会砸在空地上';
-    return d.part ? 'EMP 只瘫痪了' + names + '，主变电站不在那里' : 'EMP 砸在空地上';
+    if (fut) return d.part ? E + '会砸中' + names + '：是不是核心，实战才知道' : E + '会砸在空地上';
+    return d.part ? E + '只瘫痪了' + names + '，主变电站不在那里' : E + '砸在空地上';
   }
-  if (d.part) return 'EMP ' + (fut ? '只会' : '只') + '瘫痪' + names + '，主变电站还在';
+  if (d.part) return E + (fut ? '只会' : '只') + '瘫痪' + names + '，主变电站还在';
   const off = Math.abs(OD.wrapPi(c.angle - G.tl[0].grid.nodes[G.coreId].angle)) / D2R;
-  return 'EMP ' + will + '落空：离主变电站还差 ' + Math.round(off) + '°';
+  return E + will + '落空：离主变电站还差 ' + Math.round(off) + '°';
 }
 
 /* ---------- 流程：开局 / 发射 / 一镜到底演出 / 搜刮 / 结算 ---------- */
@@ -1001,11 +1088,13 @@ function newGame(plan) {
   const L = lv();
   if (plan) G.plans[G.level] = plan; else if (!G.plans[G.level]) G.plans[G.level] = clonePlan(L.start);
   G.plan = G.plans[G.level];
+  for (const id of [1, 2]) if (G.mount[id] && !plugAvail()[G.mount[id]]) G.mount[id] = null;     // 没解锁的插件不能挂
   const nc = L.nodes.filter(function (n) { return n.type === 'cloaked'; }).length;
   G.hasCloak = nc === 1; G.deck = nc > 1;
-  if (!G.deck) { G.alert = false; G.plug = 0; }
-  // 盲盒掷骰只发生在界面层，模拟核心里没有随机数（forceDeck 只给自动化测试用）
-  if (G.deck) G.secret = G.forceDeck || OD.DECKS[Math.floor(Math.random() * OD.DECKS.length)];
+  if (L.id !== 4) G.alert = false;                       // 高警戒盲盒只在第 4 关
+  // 盲盒掷骰只发生在界面层，模拟核心里没有随机数（forceDeck 只给自动化测试用）；牌池按关卡（第 5 关只发 5 副）
+  const pool = L.decks || OD.DECKS;
+  if (G.deck) G.secret = G.forceDeck && pool.indexOf(G.forceDeck) >= 0 ? G.forceDeck : pool[Math.floor(Math.random() * pool.length)];
   else G.secret = G.scenario === 'R' ? (Math.random() < 0.5 ? 'A' : 'B') : G.scenario;
   G.real0 = OD.buildWorld(L, G.secret, { alert: G.deck && G.alert }); G.known0 = OD.maskWorld(G.real0);
   G.depth = gridDepth(G.real0); G.lights = cityLights(G.known0.grid.nodes); G.snapOut = snapRange(G.known0.grid.nodes);
@@ -1026,7 +1115,7 @@ function launch() {
   G.check = honesty(pre, r.history, 0);
   // 猎杀定格（每局只有一次）：真核心第一次被电缆照亮时，空中还有活着的 EMP 刺客舱
   let hunt = -1;
-  for (const s of r.history) for (const e of s.events) if (hunt < 0 && e.type === 'REVEAL' && e.cause.why === 'CABLE' && s.bodies.some(function (b) { return b.alive && b.payload === 'emp' && b.burns + b.vents > 0; })) hunt = e.tick;
+  for (const s of r.history) for (const e of s.events) if (hunt < 0 && e.type === 'REVEAL' && e.cause.why === 'CABLE' && s.bodies.some(function (b) { return b.alive && b.payload === 'emp' && b.burns + b.vents + (b.splits || 0) > 0; })) hunt = e.tick;
   const stops = execStops(r.history, 0, hunt);
   G.planTracks = G.tracks; G.real = r.history; G.tl = r.history; G.view = 0; G.sel = null;
   G.phase = 'EXEC'; G.exec = { end: r.endTick, outcome: r.outcome, stops: stops, speed: 1, phases: ['EXEC'] };
@@ -1063,9 +1152,10 @@ function execStops(H, from, hunt) {
 function enterHunt(t0, ts) {
   const pod = bodyIn(G.real[t0], 2);
   G.phase = 'HUNT'; G.view = t0; G.exec.phases.push('HUNT'); drag = null; hover = null;
-  G.hunt = { t0: t0, known: OD.maskWorld(G.real[t0]), kf: null, act: pod.burns > 0 ? 'BURN' : 'VENT', heading: Math.atan2(pod.vy, pod.vx), at: ts };
+  const acts = HUNT_ACTS.filter(function (a) { return a === 'BURN' ? pod.burns > 0 : a === 'VENT' ? pod.vents > 0 : pod.splits > 0; });
+  G.hunt = { t0: t0, known: OD.maskWorld(G.real[t0]), kf: null, kfs: {}, acts: acts, act: acts[0], pod: pod, heading: Math.atan2(pod.vy, pod.vx), at: ts };
   showBanner('⚡ 核心败露 · 猎杀定格', ts + 1800);
-  recompute(); refreshChrome();
+  recompute(); renderBrief(); refreshChrome();
 }
 /** 致命一击：从定格帧的真实状态无损续算，一镜到底 */
 function strike() {
@@ -1076,7 +1166,7 @@ function strike() {
   G.check = honesty(pre, real, H.t0);
   G.planTracks = G.tracks; G.real = real; G.tl = real; G.view = H.t0;
   G.phase = 'EXEC'; G.exec.end = r.endTick; G.exec.outcome = r.outcome; G.exec.stops = execStops(real, H.t0, -1); G.exec.phases.push('EXEC');
-  recompute(); refreshChrome();
+  recompute(); renderBrief(); refreshChrome();
 }
 function stepExec(dt, ts) {
   const fx = G.fx, ex = G.exec;
@@ -1116,24 +1206,44 @@ function finishHarvest() {
   if (G.phase !== 'HARVEST') return;
   G.result = OD.settle(lv(), G.real, 'GRID', G.harvest);
   G.career.funds += G.result.funds; G.career.plugins += G.result.plugins;
-  if (G.deck && G.result.plugins > 0) G.career.prism = true;          // 穹顶金库里的战利品：💎 逆向棱镜
+  // 第 3 / 4 / 5 关首次撬开金库：按序永久解锁还没有的真插件（先 💎 逆向棱镜，再 🛰️ 分导子母弹头）
+  const L = lv();
+  if (G.result.plugins > 0 && L.id >= 3 && !G.career.vaulted[L.id]) {
+    G.career.vaulted[L.id] = true;
+    const nx = !G.career.prism ? 'prism' : !G.career.mirv ? 'mirv' : null;
+    if (nx) { G.career[nx] = true; G.result.unlock = nx; }
+  }
   G.phase = 'DEBRIEF'; renderSide(); refreshChrome();
 }
 
 /* ---------- DOM：关卡说明、搜刮 / 结算卡片、顶栏 ---------- */
+function loadoutHtml() {                       // 战前挂载栏：每种已解锁插件一行，三选一（不挂 / 诱饵 / 刺客）；同一枚母舱只挂一件
+  const av = plugAvail(), ks = Object.keys(PLUG_UI).filter(function (k) { return av[k]; });
+  if (!ks.length || !G.deck) return '';
+  const lock = G.phase !== 'PLAN';
+  let h = '<div class="loh">战前挂载 · 每件插件一局一件</div>';
+  for (const k of ks) {
+    const U = PLUG_UI[k], cur = G.mount[1] === k ? 1 : G.mount[2] === k ? 2 : 0;
+    h += '<div class="lor" id="lo-' + k + '"><span>' + U.icon + ' ' + U.short + '</span><div class="seg">' + ['不挂', '诱饵', '刺客'].map(function (t, i) {
+      return '<button data-plug="' + k + '" data-pod="' + i + '"' + (cur === i ? ' class="on"' : '') + (lock ? ' disabled' : '') + '>' + t + '</button>'; }).join('') + '</div></div>';
+  }
+  for (const k of ks) h += '<div class="plugHint">' + PLUG_UI[k].hint + '</div>';
+  return h;
+}
+function huntHtml() {                          // 猎杀定格：最后一击可以在点火 / 侧抛 / 分导之间切换，也可以同拍组合
+  const H = G.hunt; if (!H || G.phase !== 'HUNT' || H.acts.length < 2) return '';
+  return '<div class="loh">最后一击</div><div class="seg" id="huntSeg">' + H.acts.map(function (a) {
+    return '<button data-act="' + a + '"' + (H.act === a ? ' class="on"' : '') + '><b>' + ACT[a].ch + '</b>' + (a === 'BURN' ? '点火' : a === 'VENT' ? '侧抛' : '分导') + (H.kfs[a] ? ' ✓' : '') + '</button>'; }).join('') + '</div>';
+}
 function renderBrief() {
   const L = lv(), X = LEVEL_TEXT[L.id];
   if (G.alert) {                                   // 高警戒盲盒：同一拓扑、同一套物理，只是明塔的散热与过热恢复变了
-    const P = G.career.prism;
     $('brief').innerHTML = '<div class="no">第 ' + L.id + ' 关 · 高警戒盲盒</div><div class="hd">' + L.title + ' · ' + L.goal + '</div>' +
-      '<div class="alert">敌军高警戒：明塔散热翻倍，过热后 2 秒就恢复</div><div class="goal">' + X.goal + '</div>' +
-      (P ? '<div>💎 逆向棱镜 · 挂在哪枚母舱上</div><div class="seg" id="plugSeg">' + ['不挂', '挂诱饵舱', '挂刺客舱'].map(function (t, i) {
-        return '<button data-plug="' + i + '"' + (G.plug === i ? ' class="on"' : '') + '>' + t + '</button>'; }).join('') + '</div>' +
-        '<div class="plugHint">棱镜：反烧炮塔加速过热（挂诱饵可能未烧亮电缆先烧瘫塔）</div>' : '') +
+      '<div class="alert">敌军高警戒：明塔散热翻倍，过热后 2 秒就恢复</div><div class="goal">' + X.goal + '</div>' + huntHtml() + loadoutHtml() +
       '<ul><li>棱镜把激光沿光束反烧回去：照它的塔 2 秒就过热</li><li>但塔开火不满 2.5 秒，电缆就烧不亮，核心不会败露</li></ul>';
     return;
   }
-  $('brief').innerHTML = '<div class="no">第 ' + L.id + ' 关</div><div class="hd">' + L.title + ' · ' + L.goal + '</div><div class="goal">' + X.goal + '</div><ul>' +
+  $('brief').innerHTML = '<div class="no">第 ' + L.id + ' 关</div><div class="hd">' + L.title + ' · ' + L.goal + '</div><div class="goal">' + X.goal + '</div>' + huntHtml() + loadoutHtml() + '<ul>' +
     X.tips.map(function (t) { return '<li>' + t + '</li>'; }).join('') + '</ul>';
 }
 function lootLine(l, nodes) {
@@ -1165,13 +1275,13 @@ function renderSide() {
     for (const r of R.rows) h += '<tr><td>' + rowName(r) + '</td><td>' + (r.v > 0 ? '+' : '') + r.v + '</td></tr>';
     h += '<tr class="sum"><td>本局军费</td><td>' + (R.funds > 0 ? '+' : '') + R.funds + '</td></tr></table>';
     if (R.outcome === 'GRID') {
-      h += '<table>' + (R.plugins ? '<tr><td>' + (G.deck ? '夺得 💎 逆向棱镜' : '夺得稀有插件') + '</td><td>×' + R.plugins + '</td></tr>' : '') + '<tr><td>敌军下一波警戒</td><td>+' + R.alert + '</td></tr>' +
+      h += '<table>' + (R.plugins ? '<tr><td>' + (R.unlock ? '夺得 ' + PLUG_UI[R.unlock].icon + ' ' + PLUG_UI[R.unlock].name : '夺得稀有插件') + '</td><td>×' + R.plugins + '</td></tr>' : '') + '<tr><td>敌军下一波警戒</td><td>+' + R.alert + '</td></tr>' +
         '<tr><td>炮塔被拖到过热</td><td>' + R.stats.overheats + ' 次</td></tr><tr><td>被假目标骗走的火力</td><td>' + R.stats.lureSec.toFixed(1) + ' 塔·秒</td></tr>' +
         '<tr><td>刺客舱暴露</td><td>' + R.stats.seenSec.toFixed(1) + ' 秒</td></tr></table>' +
         '<div class="sub">累计军费 ' + G.career.funds + ' · 插件 ' + G.career.plugins + '</div>';
     }
     h += '<div class="btns"><button id="dRetry">再来一局</button>' + (R.pass && L.id < LEVELS.length ? '<button id="dNext" class="pri">下一关 ▸</button>' : '') +
-      (G.deck && G.career.prism ? '<button id="dAlert" class="hot">🔥 挂载棱镜 · 挑战高警戒盲盒</button>' : '') + '</div>';
+      (L.id === 4 && G.career.prism ? '<button id="dAlert" class="hot">🔥 挂载棱镜 · 挑战高警戒盲盒</button>' : '') + '</div>';
   }
   el.innerHTML = h;
 }
@@ -1183,10 +1293,11 @@ function hintText() {
   const P = G.phase;
   if (P === 'EXEC') return '突袭进行中…';
   if (P === 'HUNT') {
-    const H = G.hunt, emp = G.deaths.filter(function (d) { return d.id === 2 && d.tick > H.t0; })[0];
+    const H = G.hunt, emps = G.deaths.filter(function (d) { return d.tick > H.t0 && (d.id === 2 || (G.tracks[d.id] && G.tracks[d.id].parent === 2)) && d.type !== 'IMPACT'; });
+    const emp = emps.filter(function (d) { return d.hit; })[0] || emps[0];
     const tail = G.horizon >= 0 && (!emp || G.horizon <= emp.tick) ? '（' + ((G.horizon - H.t0) / C.TPS).toFixed(1) + ' 秒后是推测）' : '';
-    if (!H.kf) return '猎杀定格：按住刺客舱，拖出最后一击的方向' + tail;
-    if (emp && emp.hit) return '预演：EMP 会命中主变电站 —— 点 ⚡ 致命一击' + tail;
+    if (!huntAny()) return '猎杀定格：按住刺客舱，拖出最后一击的方向' + tail;
+    if (emp && emp.hit) return '预演：' + (emp.id === 2 ? 'EMP' : 'EMP 子弹头') + ' 会命中主变电站 —— 点 ⚡ 致命一击' + tail;
     return '预演：这一击打不中主变电站，继续调方向' + tail;
   }
   if (P === 'HARVEST') return '电网瘫痪：点盘面上发光的建筑搜刮，然后收工结算';
@@ -1223,7 +1334,7 @@ function resize() {
   tlc.width = Math.round(V.tw * dpr); tlc.height = Math.round(V.th * dpr);
 }
 function blink(ts) { return REDUCED ? 1 : 0.5 + 0.5 * Math.sin(ts / 130); }
-function trackCol(tr) { return tr.kind === 'heatball' ? COL.ball : COL[tr.id]; }
+function trackCol(tr) { return tr.kind === 'heatball' ? COL.ball : COL[tr.id] || COL[tr.parent] || ACT.SPLIT.col; }      // 分导子体沿用母舱的颜色
 function viewTick() { return G.phase === 'PLAN' && G.peek >= 0 ? G.peek : G.view; }
 function trackPt(tr, t) {                   // t 可为小数 tick；尚未出现返回 null
   const i = t - tr.t0, n = tr.pts.length - 1;
@@ -1380,9 +1491,9 @@ function drawSpace() {
 }
 
 /* ---------- 星球、城市灯光、发光输电脉络 ---------- */
-function wirePts(a, b) {
-  const pts = [[a.x, a.y]], d = OD.wrapPi(b.angle - a.angle), n = Math.max(2, Math.ceil(Math.abs(d) / 0.07));
-  for (let i = 0; i <= n; i++) { const g = a.angle + d * i / n; pts.push([0.8 * Math.cos(g), 0.8 * Math.sin(g)]); }
+function wirePts(a, b) {                     // 地下干线走 0.8R；塔与塔之间的串联干线是明牌的高架线，架在地表之上
+  const pts = [[a.x, a.y]], d = OD.wrapPi(b.angle - a.angle), n = Math.max(2, Math.ceil(Math.abs(d) / 0.07)), r = a.type === 'laser' && b.type === 'laser' ? 1.14 : 0.8;
+  for (let i = 0; i <= n; i++) { const g = a.angle + d * i / n; pts.push([r * Math.cos(g), r * Math.sin(g)]); }
   pts.push([b.x, b.y]); return pts;
 }
 function drawPlanet(s, T, ts) {
@@ -1613,7 +1724,7 @@ function drawBody(tr, p, ghost) {
   const g = ctx.createRadialGradient(x, y, 0, x, y, hr);
   g.addColorStop(0, 'rgba(255,150,60,' + ha + ')'); g.addColorStop(1, 'rgba(255,150,60,0)');
   ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, hr, 0, TAU); ctx.fill();
-  ctx.save(); ctx.translate(x, y); ctx.rotate(Math.atan2(-p.vy, p.vx)); ctx.beginPath();
+  ctx.save(); ctx.translate(x, y); ctx.rotate(Math.atan2(-p.vy, p.vx)); if (tr.parent) ctx.scale(0.7, 0.7); ctx.beginPath();     // 分导子体：小一号的同款
   if (tr.kind === 'heatball') ctx.arc(0, 0, 4, 0, TAU);
   else if (tr.cls === 'decoy') { ctx.moveTo(9, 0); ctx.lineTo(-6, 6); ctx.lineTo(-6, -6); ctx.closePath(); }
   else { ctx.moveTo(11, 0); ctx.lineTo(0, 5); ctx.lineTo(-8, 0); ctx.lineTo(0, -5); ctx.closePath(); }
@@ -1635,7 +1746,7 @@ function drawBodies(T) {
     const tr = G.tracks[id], p = trackPt(tr, T); if (!p || (tr.death >= 0 && T >= tr.death)) continue;
     const ghost = G.phase === 'PLAN' && G.peek >= 0 && focus >= 0 && tr.id !== focus;
     drawBody(tr, p, ghost);
-    if (ghost && tr.kind === 'pod') {
+    if (ghost && tr.kind === 'pod' && tr.id < 10) {
       const x = wx(p.x), y = wy(p.y);
       ctx.strokeStyle = trackCol(tr); ctx.lineWidth = 1; ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.arc(x, y, 22, 0, TAU); ctx.stroke(); ctx.setLineDash([]);
       G.ghosts.push({ id: tr.id, x: x, y: y, tick: Math.floor(T) });
@@ -1655,7 +1766,7 @@ function drawDeaths(T) {
   for (const d of G.deaths) {
     const fut = G.phase === 'PLAN' || (G.phase === 'HUNT' && d.tick > G.hunt.t0);
     const shown = fut || d.tick <= T + 0.5; if (!shown) continue;
-    const x = wx(d.x), y = wy(d.y), col = d.hit || d.part ? COL.emp : COL.det, pod = d.id < 10;
+    const x = wx(d.x), y = wy(d.y), col = d.hit || d.part ? COL.emp : COL.det, pod = d.id < 10 || !!(G.tracks[d.id] && G.tracks[d.id].parent && d.type === 'EMP_HIT');   // EMP 子弹头的落点同样出一句话
     ctx.globalAlpha = fut ? 0.7 : 1; ctx.strokeStyle = col; ctx.lineWidth = pod ? 2.2 : 1.4;
     const k = pod ? 6 : 4; ctx.beginPath(); ctx.moveTo(x - k, y - k); ctx.lineTo(x + k, y + k); ctx.moveTo(x + k, y - k); ctx.lineTo(x - k, y + k); ctx.stroke(); ctx.globalAlpha = 1;
     G.hit.deaths.push({ d: d, x: x, y: y });
@@ -1692,7 +1803,7 @@ function drawHandles(ts) {
     arrow(px, py, tx, ty, col, 2.2);
     ctx.fillStyle = '#04090f'; ctx.strokeStyle = col; ctx.lineWidth = 2.2; ctx.beginPath(); ctx.arc(px, py, 8, 0, TAU); ctx.fill(); ctx.stroke();
     ctx.fillStyle = col; ctx.beginPath(); ctx.arc(tx, ty, 6, 0, TAU); ctx.fill();
-    const plug = G.alert && G.career.prism && G.plug === id ? ' · 挂棱镜' : '';
+    const m = mountOf(id), plug = m ? ' · 挂' + PLUG_UI[m].short : '';
     placeLabel(px, py, Math.cos(g.a), -Math.sin(g.a), [tItem(POD_NAME[id] + plug + (l.tick > 0 ? ' · 晚 ' + tsec(l.tick) + '入轨' : ''), col)], 16);
     G.hit.launch[id] = { px: px, py: py, tx: tx, ty: ty };
   }
@@ -1702,7 +1813,7 @@ function drawHandles(ts) {
     if (A.dir) {
       const dr = Math.atan2(p.vy, p.vx) + k.arg, hx = x + Math.cos(dr) * 42, hy = y - Math.sin(dr) * 42;
       arrow(x, y, hx, hy, col, 1.8);
-      if (k.action === 'VENT') { ctx.setLineDash([2, 3]); ctx.strokeStyle = COL[k.podId]; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - Math.cos(dr) * 20, y + Math.sin(dr) * 20); ctx.stroke(); ctx.setLineDash([]); }
+      if (k.action === 'VENT' || k.action === 'SPLIT') { ctx.setLineDash([2, 3]); ctx.strokeStyle = COL[k.podId]; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - Math.cos(dr) * 20, y + Math.sin(dr) * 20); ctx.stroke(); ctx.setLineDash([]); }
       ctx.fillStyle = col; ctx.beginPath(); ctx.arc(hx, hy, 5, 0, TAU); ctx.fill(); rec.hx = hx; rec.hy = hy;
     }
     ctx.fillStyle = '#04090f'; ctx.strokeStyle = col; ctx.lineWidth = sel ? 2.6 : 1.6; ctx.beginPath(); ctx.arc(x, y, 10, 0, TAU); ctx.fill(); ctx.stroke();
@@ -1714,7 +1825,8 @@ function drawHandles(ts) {
 function drawAim(ts) {                      // EMP 预计落点：地表上一段 ±EMP_ARC 的弧 = 会被瘫痪的范围
   for (const id in G.aim) {
     const a = G.aim[id]; if (!a) continue;
-    const nodes = G.aimNodes, real = G.deaths.filter(function (d) { return d.id === +id && d.type === 'EMP_HIT'; })[0], on = a.victims.length > 0;
+    const kid = !!a.kidOf, nodes = G.aimNodes, on = a.victims.length > 0;
+    const real = G.deaths.filter(function (d) { return d.type === 'EMP_HIT' && (kid ? G.tracks[d.id] && G.tracks[d.id].parent === a.kidOf : d.id === +id); })[0];
     ctx.strokeStyle = COL.emp; ctx.globalAlpha = on ? 0.95 : 0.4; ctx.lineWidth = on ? 5 : 3; ctx.lineCap = 'round';
     if (on) { ctx.shadowColor = COL.emp; ctx.shadowBlur = 12; }
     ctx.beginPath(); ctx.arc(V.cx, V.cy, V.sc + 3, -(a.angle + C.EMP_ARC), -(a.angle - C.EMP_ARC)); ctx.stroke(); ctx.shadowBlur = 0; ctx.lineCap = 'butt'; ctx.globalAlpha = 1;
@@ -1724,8 +1836,9 @@ function drawAim(ts) {                      // EMP 预计落点：地表上一�
     }
     if (!on) continue;
     const names = a.victims.map(function (v) { return nodeLabel(nodes[v]); }).join('、'), n0 = nodes[a.victims[0]];
-    if (real && real.e.cause.victims.length) bubble(wx(n0.x), wy(n0.y), (G.coreId < 0 ? '预计砸中 ' : '预计瘫痪 ⚡ ') + names, COL.emp, { bold: true, fg: COL.emp });
-    else bubble(wx(n0.x), wy(n0.y), '落点已对准' + names + '，但途中会被击毁', COL.warn, { fg: COL.warn });
+    const who = kid ? '子弹头' : '';
+    if (real && real.e.cause.victims.length) bubble(wx(n0.x), wy(n0.y), who + (G.coreId < 0 ? '预计砸中 ' : '预计瘫痪 ⚡ ') + names, COL.emp, { bold: true, fg: COL.emp });
+    else bubble(wx(n0.x), wy(n0.y), (kid ? '子弹头落点' : '落点') + '已对准' + names + '，但途中会被击毁', COL.warn, { fg: COL.warn });
   }
   if (drag && drag.snap !== undefined && drag.snap !== null) {     // 磁吸中：建筑上亮一圈
     const n = G.aimNodes[drag.snap];
@@ -1734,21 +1847,34 @@ function drawAim(ts) {                      // EMP 预计落点：地表上一�
 }
 
 /* ---------- 猎杀定格：刺客舱上的最后一击手柄 ---------- */
-function huntPush() {                         // 母舱被推向哪里（世界角）：点火 = 推力方向；侧抛 = 热球飞出方向的反面（反冲）
-  const H = G.hunt; if (!H || !H.kf) return null;
-  return H.heading + H.kf.arg + (H.act === 'VENT' ? Math.PI : 0);
+function huntAny() { const H = G.hunt; return !!H && HUNT_ACTS.some(function (a) { return !!H.kfs[a]; }); }
+function huntHeading(act) {                   // 同拍组合时，后执行的动作以前一个动作改过的航向为基准（BURN → VENT → SPLIT，与模拟核心的执行次序一致）
+  const H = G.hunt, b = H.pod; let vx = b.vx, vy = b.vy, M = b.mass;
+  const B = H.kfs.BURN, Vt = H.kfs.VENT;
+  if (B && act !== 'BURN') { const h = Math.atan2(vy, vx) + B.arg, dv = C.BURN_IMPULSE / M; vx += Math.cos(h) * dv; vy += Math.sin(h) * dv; }
+  if (Vt && act === 'SPLIT') { const h = Math.atan2(vy, vx) + Vt.arg, k = C.VENT_EJECT_V * C.BALL_MASS / M; vx -= Math.cos(h) * k; vy -= Math.sin(h) * k; }
+  return Math.atan2(vy, vx);
 }
-function huntGeom() {
-  const H = G.hunt, b = bodyIn(G.real[H.t0], 2), x = wx(b.x), y = wy(b.y), p = huntPush();
+function huntPush(act) {                      // 手柄指向（世界角）：点火 = 推力方向；侧抛 = 热球飞出方向的反面（反冲）；分导 = 子体飞出方向
+  const H = G.hunt, a = act || (H && H.act), k = H && H.kfs[a]; if (!k) return null;
+  return huntHeading(a) + k.arg + (a === 'VENT' ? Math.PI : 0);
+}
+function huntGeom(act) {
+  const H = G.hunt, b = bodyIn(G.real[H.t0], 2), x = wx(b.x), y = wy(b.y), p = huntPush(act);
   return { x: x, y: y, hx: p === null ? null : x + Math.cos(p) * 46, hy: p === null ? null : y - Math.sin(p) * 46 };
 }
 function drawHunt(ts) {
   const H = G.hunt, g = huntGeom(), k = REDUCED ? 0.5 : (ts / 800) % 1;
   ctx.strokeStyle = COL.warn; ctx.globalAlpha = 1 - k; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(g.x, g.y, 14 + k * 12, 0, TAU); ctx.stroke(); ctx.globalAlpha = 1;
   ctx.strokeStyle = COL.hi; ctx.lineWidth = 1.2; ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.arc(g.x, g.y, 15, 0, TAU); ctx.stroke(); ctx.setLineDash([]);
-  if (g.hx !== null) { arrow(g.x, g.y, g.hx, g.hy, COL.warn, 2.4); ctx.fillStyle = COL.warn; ctx.beginPath(); ctx.arc(g.hx, g.hy, 6, 0, TAU); ctx.fill(); }
+  for (const a of HUNT_ACTS) {                 // 已经定下的其它动作：淡色箭头留在原处
+    if (a === H.act || !H.kfs[a]) continue;
+    const o = huntGeom(a); ctx.globalAlpha = 0.45; arrow(o.x, o.y, o.hx, o.hy, ACT[a].col, 1.6); ctx.globalAlpha = 1;
+  }
+  const col = H.act === 'SPLIT' ? ACT.SPLIT.col : COL.warn;
+  if (g.hx !== null) { arrow(g.x, g.y, g.hx, g.hy, col, 2.4); ctx.fillStyle = col; ctx.beginPath(); ctx.arc(g.hx, g.hy, 6, 0, TAU); ctx.fill(); }
   G.hit.hunt = g;
-  if (!H.kf) bubble(g.x, g.y, '按住刺客舱，拖出最后一击的' + (H.act === 'BURN' ? '点火方向' : '反冲方向'), COL.warn, { bold: true, fg: COL.warn });
+  if (!H.kfs[H.act]) bubble(g.x, g.y, '按住刺客舱，拖出最后一击的' + (H.act === 'BURN' ? '点火方向' : H.act === 'VENT' ? '反冲方向' : '子弹头方向'), col, { bold: true, fg: col });
 }
 
 /* ---------- 悬停读数与特效 ---------- */
@@ -1868,7 +1994,7 @@ function pickTrack(mx, my, podsOnly) {
   }
   return best;
 }
-function insertable(pk) { return !!pk && !(pk.tr.death >= 0 && pk.t >= pk.tr.death); }
+function insertable(pk) { return !!pk && pk.tr.id < 10 && !(pk.tr.death >= 0 && pk.t >= pk.tr.death); }     // 只有母舱本体能放动作珠（子体没有引擎）
 function refTrack(k) {                        // 拖动动作珠时的参照轨迹：去掉这颗珠子自身的影响，拖动中轨迹不会抖
   const out = [];
   for (const s of OD.runMission(G.known0, commands(k.id), true).history) { const b = bodyIn(s, k.podId); if (b && b.alive) out.push({ t: s.tick, x: b.x, y: b.y }); }
@@ -1879,7 +2005,8 @@ function openMenu(pk, x, y) {
   const id = pk.tr.id, t = pk.t, el = $('menu'), d = PODS[id];
   let h = '<div class="mh">' + POD_NAME[id] + ' · 第 ' + tsec(t) + '放一颗动作珠</div>';
   for (const a of POD_ACTIONS[d.cls]) {
-    const A = ACT[a], cap = A.cap ? d[A.cap] : 0, used = G.plan.keyframes.filter(function (k) { return k.podId === id && k.action === a; }).length;
+    if (a === 'SPLIT' && !capOf(id, a)) continue;                 // 没挂分导：菜单里没有这一项
+    const A = ACT[a], cap = capOf(id, a), used = G.plan.keyframes.filter(function (k) { return k.podId === id && k.action === a; }).length;
     h += '<button data-a="' + a + '"' + (cap && used >= cap ? ' disabled' : '') + '>' + (cap ? '<i>剩 ' + (cap - used) + '</i>' : '') + '<b style="color:' + A.col + '">' + A.ch + '</b>' + A.name + '<small>' + A.tip + '</small></button>';
   }
   el.innerHTML = h; el.classList.remove('hidden');
@@ -1887,7 +2014,7 @@ function openMenu(pk, x, y) {
   el.onclick = function (e) { const b = e.target.closest('button'); if (!b || b.disabled) return; addKf(id, t, b.dataset.a); closeMenu(); };
 }
 function addKf(podId, tick, action) {
-  const k = { id: G.plan.seq++, podId: podId, tick: tick, action: action, arg: action === 'VENT' ? 90 * D2R : 0 };
+  const k = { id: G.plan.seq++, podId: podId, tick: tick, action: action, arg: action === 'VENT' || action === 'SPLIT' ? 90 * D2R : 0 };
   G.plan.keyframes.push(k); G.sel = k.id; dirty = true; return k;
 }
 function deleteKf(id) {
@@ -1943,26 +2070,35 @@ function magnetAim(d, l) {                    // 拖箭头：对瞄准角做几�
 /* 猎杀定格的拖拽：从刺客舱拖向哪里，就把它推向哪里（1° 一档）。落点离已揭晓的真核心不到 snapOut 时轻轻往核心上收，只改写输入角，绝不比玩家的原始输入更差 */
 function setHuntArg(arg) {
   const H = G.hunt;
-  H.kf = { id: 9999, podId: 2, tick: H.t0, action: H.act, arg: Math.round(OD.wrapPi(arg) / D2R) * D2R };
+  H.kf = H.kfs[H.act] = { id: 9990 + HUNT_ACTS.indexOf(H.act), podId: 2, tick: H.t0, action: H.act, arg: Math.round(OD.wrapPi(arg) / D2R) * D2R };
 }
-function huntLanding() { const r = OD.ballistic(G.hunt.known, commands(), 2); return r.type === 'GROUND' ? r.angle : null; }
+/** 猎杀预演的落点：分导看子弹头落在哪，其余看母舱 */
+function huntLanding() {
+  const r = OD.ballistic(G.hunt.known, commands(), 2), k = G.hunt.act === 'SPLIT' && r.kids ? r.kids[0] : r;
+  return k && k.type === 'GROUND' ? k.angle : null;
+}
 function applyHunt(d, m) {
   const H = G.hunt, g = huntGeom(), dx = m.x - g.x, dy = -(m.y - g.y);
   if (dx * dx + dy * dy < 64) return;
-  setHuntArg(Math.atan2(dy, dx) - H.heading - (H.act === 'VENT' ? Math.PI : 0));
+  setHuntArg(Math.atan2(dy, dx) - huntHeading(H.act) - (H.act === 'VENT' ? Math.PI : 0));
   d.snap = null; d.raw = H.kf.arg;
-  const core = G.coreId >= 0 ? H.known.grid.nodes[G.coreId] : null, a0 = core ? huntLanding() : null;
-  if (a0 === null) return;
-  const e = OD.wrapPi(a0 - core.angle); if (Math.abs(e) >= G.snapOut) return;
-  const want = core.angle + snapPull(e), raw = H.kf.arg;
-  let best = raw, bf = Math.abs(OD.wrapPi(a0 - want));
+  const core = G.coreId >= 0 ? H.known.grid.nodes[G.coreId] : null;
+  if (core) d.snap = softSnap(function (x) { setHuntArg(x); }, H.kf.arg, huntLanding, core, 1);
+}
+/** 轻柔磁吸（只改写输入角）：落点离目标不到 snapOut 时，在原始角 ±6 档里挑落点最接近「往目标收过的落点」的一档；绝不比原始输入更差 */
+function softSnap(set, raw, landAt, target, stepDeg) {
+  set(raw); const a0 = landAt(); if (a0 === null) return null;
+  const e = OD.wrapPi(a0 - target.angle); if (Math.abs(e) >= G.snapOut) return null;
+  const want = target.angle + snapPull(e); let best = raw, bf = Math.abs(OD.wrapPi(a0 - want));
   for (let k = -6; k <= 6; k++) {
     if (!k) continue;
-    setHuntArg(raw + k * D2R); const a = huntLanding();
-    if (a !== null && Math.abs(OD.wrapPi(a - want)) < bf - 1e-9) { bf = Math.abs(OD.wrapPi(a - want)); best = raw + k * D2R; }
+    set(raw + k * stepDeg * D2R); const a = landAt();
+    if (a !== null && Math.abs(OD.wrapPi(a - want)) < bf - 1e-9) { bf = Math.abs(OD.wrapPi(a - want)); best = raw + k * stepDeg * D2R; }
   }
-  setHuntArg(best); d.snap = core.id;
+  set(best); return target.id;
 }
+/** 规划态拖分导珠：挂在刺客舱上时子体是 EMP 战斗部，子体落点同样轻柔吸向最近的目标 */
+function kidLanding(podId) { const r = OD.ballistic(G.known0, commands(), podId); return r.kids && r.kids[0] && r.kids[0].type === 'GROUND' ? r.kids[0].angle : null; }
 function applyDrag(m) {
   const d = drag, w = { x: (m.x - V.cx) / V.sc, y: -(m.y - V.cy) / V.sc };
   if (d.type === 'hunt') { applyHunt(d, m); dirty = true; return; }
@@ -1980,8 +2116,15 @@ function applyDrag(m) {
     for (const p of d.ref) { const dx = wx(p.x) - m.x, dy = wy(p.y) - m.y, d2 = dx * dx + dy * dy; if (d2 < bd) { bd = d2; best = p; } }
     if (best) d.k.tick = best.t;
   } else if (d.type === 'kfDir') {
-    const p = kfPos(d.k), ang = Math.atan2(-(m.y - wy(p.y)), m.x - wx(p.x));
-    d.k.arg = Math.round(OD.wrapPi(ang - Math.atan2(p.vy, p.vx)) / D2R / 5) * 5 * D2R;
+    const p = kfPos(d.k), ang = Math.atan2(-(m.y - wy(p.y)), m.x - wx(p.x)), rel = OD.wrapPi(ang - Math.atan2(p.vy, p.vx));
+    d.snap = null;
+    if (d.k.action === 'SPLIT') {                 // 分导珠 1° 一档；子体是 EMP 时落点磁吸
+      d.k.arg = Math.round(rel / D2R) * D2R; d.raw = d.k.arg;
+      if (PODS[d.k.podId].payload === 'emp') {
+        const k = d.k, a0 = kidLanding(k.podId), t = a0 === null ? null : nearestTarget(a0);
+        if (t) d.snap = softSnap(function (x) { k.arg = Math.round(OD.wrapPi(x) / D2R) * D2R; }, k.arg, function () { return kidLanding(k.podId); }, t.n, 1);
+      }
+    } else d.k.arg = Math.round(rel / D2R / 5) * 5 * D2R;
   }
   dirty = true;
 }
@@ -2048,6 +2191,7 @@ window.addEventListener('pointerup', function () {
   if (!drag) return;
   const d = drag; drag = null; chromeKey = '';
   if (d.type === 'click' && !d.moved) openMenu(d.pk, d.x, d.y);
+  if (d.type === 'hunt') renderBrief();                          // 最后一击切换条上的 ✓
 });
 cv.addEventListener('pointerleave', function () { if (!drag) hover = null; });
 tlc.addEventListener('pointerdown', function (e) {
@@ -2067,22 +2211,28 @@ $('bGo').addEventListener('click', mainButton);
 $('bDemo').addEventListener('click', function () { newGame(clonePlan(lv().demo)); launch(); });
 $('bReset').addEventListener('click', function () { newGame(clonePlan(lv().start)); });
 $('tabs').addEventListener('click', function (e) { const b = e.target.closest('button'); if (b) { G.level = +b.dataset.lv; G.alert = false; renderBrief(); newGame(); } });
-$('brief').addEventListener('click', function (e) {          // 高警戒局的棱镜挂载开关：只在规划态可换
-  const b = e.target.closest('button[data-plug]'); if (!b || G.phase !== 'PLAN') return;
-  G.plug = +b.dataset.plug; renderBrief(); dirty = true; chromeKey = '';
+$('brief').addEventListener('click', function (e) {          // 战前挂载栏（只在规划态可换）与猎杀定格的最后一击切换
+  const h = e.target.closest('button[data-act]');
+  if (h && G.phase === 'HUNT') {                                 // 再点一次已定下的那一项 = 撤掉它
+    const H = G.hunt, a = h.dataset.act;
+    if (H.act === a && H.kfs[a]) delete H.kfs[a]; else H.act = a;
+    H.kf = H.kfs[H.act] || null; renderBrief(); dirty = true; chromeKey = ''; return;
+  }
+  const b = e.target.closest('button[data-plug]'); if (!b || b.disabled || G.phase !== 'PLAN') return;
+  setMount(b.dataset.plug, +b.dataset.pod || 0); renderBrief(); dirty = true; chromeKey = '';
 });
 $('scn').addEventListener('click', function (e) { const b = e.target.closest('button'); if (b) { G.scenario = b.dataset.sc; newGame(); } });
 $('side').addEventListener('click', function (e) {
   if (e.target.closest('#hDone')) finishHarvest();
   else if (e.target.closest('#dRetry')) newGame();
   else if (e.target.closest('#dNext')) { G.level = Math.min(LEVELS.length, G.level + 1); newGame(); }
-  else if (e.target.closest('#dAlert')) { G.alert = true; G.plug = 2; newGame(); }          // 棱镜默认挂刺客舱（挂诱饵会在电缆烧亮前先烧瘫塔），换一副高警戒的随机牌
+  else if (e.target.closest('#dAlert')) { G.alert = true; G.plan = G.plans[G.level]; setMount('prism', 2); newGame(); }     // 棱镜默认挂刺客舱（挂诱饵会在电缆烧亮前先烧瘫塔），换一副高警戒的随机牌
 });
 document.addEventListener('click', function (e) { const b = e.target.closest ? e.target.closest('button') : null; if (b && e.detail > 0) b.blur(); });   // 鼠标点过的按钮不留焦点，免得之后按键误触
 window.addEventListener('keydown', function (e) {
   if (e.key === 'Escape') { closeMenu(); G.sel = null; chromeKey = ''; return; }
-  if (G.phase === 'HUNT' && G.hunt.kf && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {      // 猎杀定格：方向键 1° 微调（不经过磁吸）
-    e.preventDefault(); setHuntArg(G.hunt.kf.arg + (e.key === 'ArrowLeft' ? 1 : -1) * D2R); dirty = true; return;
+  if (G.phase === 'HUNT' && G.hunt.kfs[G.hunt.act] && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {      // 猎杀定格：方向键 1° 微调（不经过磁吸）
+    e.preventDefault(); setHuntArg(G.hunt.kfs[G.hunt.act].arg + (e.key === 'ArrowLeft' ? 1 : -1) * D2R); dirty = true; renderBrief(); return;
   }
   if (G.phase !== 'PLAN') return;
   if ((e.key === 'Delete' || e.key === 'Backspace') && G.sel !== null) { e.preventDefault(); deleteKf(G.sel); }
@@ -2314,7 +2464,7 @@ async function selftest() {
     lay('第 4 关猎杀定格');
     let g = G.hit.hunt; const hd = G.hunt.heading, aimAt = function (deg) { return { x: g.x + Math.cos(hd + deg * D2R) * 70, y: g.y - Math.sin(hd + deg * D2R) * 70 }; };
     q = aimAt(10); pe('pointerdown', cv, g.x, g.y); pe('pointermove', window, q.x, q.y); step();
-    const rawArg = drag ? drag.raw : 9, rawMissH = (function () { const kf = G.hunt.kf; G.hunt.kf = { id: 1, podId: 2, tick: t0, action: 'BURN', arg: rawArg }; const a = huntLanding(); G.hunt.kf = kf; return Math.abs(OD.wrapPi(a - G.tl[0].grid.nodes[1].angle)); })();
+    const rawArg = drag ? drag.raw : 9, rawMissH = (function () { const kf = G.hunt.kfs.BURN; G.hunt.kfs.BURN = { id: 1, podId: 2, tick: t0, action: 'BURN', arg: rawArg }; const a = huntLanding(); G.hunt.kfs.BURN = kf; return Math.abs(OD.wrapPi(a - G.tl[0].grid.nodes[1].angle)); })();
     const snapMissH = Math.abs(OD.wrapPi(huntLanding() - G.tl[0].grid.nodes[1].angle));
     T('猎杀拖拽：1° 一档 + 对已揭晓真核心的轻柔磁吸（绝不比原始输入更差）', drag && drag.snap === 1 && Math.abs(G.hunt.kf.arg / D2R - Math.round(G.hunt.kf.arg / D2R)) < 1e-9 && snapMissH <= rawMissH + 1e-12, '原始 ' + (rawArg / D2R).toFixed(0) + '° 偏 ' + (rawMissH / D2R).toFixed(1) + '° → ' + (G.hunt.kf.arg / D2R).toFixed(0) + '° 偏 ' + (snapMissH / D2R).toFixed(1) + '°');
     q = aimAt(0); pe('pointermove', window, q.x, q.y); step(); pe('pointerup', window, q.x, q.y); step();
@@ -2337,15 +2487,16 @@ async function selftest() {
     T('结算：夺得 💎 逆向棱镜，出现「🔥 挂载棱镜 · 挑战高警戒盲盒」', G.phase === 'DEBRIEF' && G.result.pass && G.career.prism && /逆向棱镜/.test($('side').textContent) && !!$('dAlert'), 'grade=' + G.result.grade);
     lay('第 4 关结算');
     $('dAlert').click(); step();
-    T('高警戒盲盒：简报写明明塔散热翻倍、2 秒恢复；棱镜默认挂刺客舱，挂载开关旁有无数字提示', G.alert && G.plug === 2 && /敌军高警戒：明塔散热翻倍，过热后 2 秒就恢复/.test($('brief').textContent) && /未烧亮电缆先烧瘫塔/.test($('brief').textContent) && !/\d/.test($('brief').querySelector('.plugHint').textContent) && !!$('plugSeg') && G.real0.grid.nodes.slice(3).every(function (n) { return n.laser.cool === C.ALERT_COOL && n.laser.ohTicks === C.ALERT_OVERHEAT_TICKS; }), '');
-    $('plugSeg').querySelector('[data-plug="1"]').click(); step();
+    const plugBtn = function (k, pod) { return $('lo-' + k).querySelector('[data-pod="' + pod + '"]'); };
+    T('高警戒盲盒：简报写明明塔散热翻倍、2 秒恢复；棱镜默认挂刺客舱，挂载栏旁有无数字提示', G.alert && G.mount[2] === 'prism' && mountOf(2) === 'prism' && /敌军高警戒：明塔散热翻倍，过热后 2 秒就恢复/.test($('brief').textContent) && /未烧亮电缆先烧瘫塔/.test($('brief').textContent) && !/\d/.test($('brief').querySelector('.plugHint').textContent) && !!$('lo-prism') && !$('lo-mirv') && G.real0.grid.nodes.slice(3).every(function (n) { return n.laser.cool === C.ALERT_COOL && n.laser.ohTicks === C.ALERT_OVERHEAT_TICKS; }), '');
+    plugBtn('prism', 1).click(); step();
     newGame(clonePlan(lv().demo)); step();
     const ohPre = []; for (const s of G.tl) for (const e of s.events) if (e.type === 'OVERHEAT') ohPre.push(e.tick);
     T('挂诱饵：预演里 L1 只烧 40 拍就过热，抽电不满 50，电缆烧不亮', G.exposeAt === -1 && ohPre[0] === 109 && /电缆烧不亮/.test($('hint').textContent) && /诱饵舱 · 挂棱镜/.test(texts()), 'overheat@' + ohPre.join(','));
     lay('第 4 关高警戒规划态');
-    $('plugSeg').querySelector('[data-plug="2"]').click(); step();
-    T('改挂刺客舱：示范计划照样在第 119 tick 烧亮电缆', G.plug === 2 && G.exposeAt === 119 && /刺客舱 · 挂棱镜/.test(texts()), '');
-    $('plugSeg').querySelector('[data-plug="1"]').click(); step();
+    plugBtn('prism', 2).click(); step();
+    T('改挂刺客舱：示范计划照样在第 119 tick 烧亮电缆；一件棱镜只能挂一枚母舱', G.mount[2] === 'prism' && !G.mount[1] && G.exposeAt === 119 && /刺客舱 · 挂棱镜/.test(texts()) && !/诱饵舱 · 挂棱镜/.test(texts()), '');
+    plugBtn('prism', 1).click(); step();
     $('bGo').click(); step(); G.exec.speed = 1;
     ok = await until(function () { return G.view >= 100; }, 15000); G.exec.speed = 0.0001; step();
     const sB = G.tl[Math.floor(G.view)], beamOn = sB.grid.nodes[3].laser.firing && sB.grid.nodes[3].laser.targetId === 1 && bodyIn(sB, 1).mirror === 1;
@@ -2357,12 +2508,88 @@ async function selftest() {
     T('棱镜反烧 40 拍过热（C.LASER_WASTE_MAX / 2）+ 高警戒 40 拍恢复', fr === C.LASER_WASTE_MAX / 2 && coR[0] - ohR[0] === C.ALERT_OVERHEAT_TICKS && G.exec.phases.indexOf('HUNT') < 0, 'fired ' + fr + ' overheat@' + ohR[0] + ' cooled@' + coR[0]);
     tab(4);
     T('切回关卡标签：高警戒复位', !G.alert && !/高警戒/.test($('brief').textContent), '');
+    /* —— 第 5 关：星环要塞 · 级联剪枝（跳关保底棱镜 → 白板斩首 → 金库解锁分导 → 混搭挂载 → 分导剪咽喉 → 猎杀定格分导切换） —— */
+    G.mount = {}; G.career.mirv = false; G.career.vaulted = {}; G.forceDeck = 'TSV'; tab(5); $('bReset').click(); step();
+    const wires = G.known0.grid.edges.map(function (e) { return e.join('-'); }).join(',');
+    const jump = (function () { const p0 = G.career.prism; G.career.prism = false; const a = plugAvail().prism; G.career.prism = p0; return a; })();
+    T('第 5 关规划态：三座未知穹顶、明牌只露出塔间串联高架线；跳关也保底开放棱镜、分导未解锁；只发 5 副牌', G.deck && domes() === 3 && wires === '3-5,4-6' && jump && !!$('lo-prism') && !$('lo-mirv') && G.coreId === -1 && OD.LEVELS[4].decks.indexOf(G.secret) >= 0, wires);
+    lay('第 5 关规划态');
+    newGame(clonePlan(lv().demo)); step();
+    T('第 5 关示范预演：诱饵把 L1 与串联下游的 L3 一起拖进开火，电缆提前烧亮', G.exposeAt === 123 && /电缆烧亮、核心败露/.test($('hint').textContent), $('hint').textContent);
+    $('bGo').click(); step(); G.exec.speed = 8;
+    ok = await until(function () { return G.phase === 'HUNT'; }, 15000);
+    T('实战：串联双塔烧亮电缆 → 猎杀定格；没挂分导时最后一击只有点火 / 侧抛', ok && G.hunt.t0 === 123 && G.coreId === 1 && G.hunt.acts.join() === 'BURN,VENT' && !!$('huntSeg') && G.check.honest, 't0=' + (G.hunt && G.hunt.t0));
+    setHuntArg(-23 * D2R); dirty = true; step();
+    T('白板一击（点火）预演命中核心', G.preOutcome === 'GRID' && /会命中主变电站/.test($('hint').textContent), $('hint').textContent);
+    $('bGo').click(); step(); G.exec.speed = 8;
+    ok = await until(function () { return G.phase === 'HARVEST'; }, 15000);
+    n0 = G.hit.nodes[1]; pe('pointerdown', cv, n0.x, n0.y); step(); n0 = G.hit.nodes[2]; pe('pointerdown', cv, n0.x, n0.y); step();
+    T('第 5 关搜刮：核心 1 发 + 金库 2 发', ok && G.harvest.used === 3 && G.harvest.subDown && G.harvest.plugins === 1, JSON.stringify(G.harvest.log));
+    $('hDone').click(); step();
+    T('第 5 关首次撬开金库：按序解锁第二件真插件 🛰️ 分导子母弹头（高警戒按钮只属于第 4 关）', G.result.pass && G.career.mirv && G.result.unlock === 'mirv' && /分导子母弹头/.test($('side').textContent) && !$('dAlert'), 'grade=' + G.result.grade);
+    lay('第 5 关结算');
+    $('dRetry').click(); step();
+    T('再来一局：挂载栏多出分导一行（每行 不挂 / 诱饵 / 刺客）', !!$('lo-mirv') && !!$('lo-prism') && $('lo-mirv').querySelectorAll('button').length === 3, '');
+    plugBtn('mirv', 2).click(); step(); plugBtn('prism', 1).click(); step();
+    T('混搭：诱饵挂棱镜 + 刺客挂分导', G.mount[1] === 'prism' && G.mount[2] === 'mirv' && /诱饵舱 · 挂棱镜/.test(texts()) && /刺客舱 · 挂分导/.test(texts()), '');
+    plugBtn('prism', 2).click(); step();
+    T('每枚母舱只挂一件：棱镜改挂刺客舱，替下分导，诱饵空出来', G.mount[2] === 'prism' && !G.mount[1] && $('lo-mirv').querySelector('.on').dataset.pod === '0', JSON.stringify(G.mount));
+    plugBtn('mirv', 1).click(); step();
+    T('反向混搭：诱饵挂分导 + 刺客挂棱镜', G.mount[1] === 'mirv' && G.mount[2] === 'prism' && /诱饵舱 · 挂分导/.test(texts()), '');
+    lay('第 5 关混搭挂载');
+    openMenu({ tr: G.tracks[1], t: 40 }, 200, 200); const m1 = $('menu').textContent; closeMenu();
+    openMenu({ tr: G.tracks[2], t: G.tracks[2].t0 + 5 }, 200, 200); const m2 = $('menu').textContent; closeMenu();
+    T('动作珠菜单：挂了分导的母舱才有「分导子体」', /分导子体/.test(m1) && !/分导子体/.test(m2), '');
+    const ks = addKf(1, 40, 'SPLIT'); ks.arg = -90 * D2R; dirty = true; step();
+    const kidD = Object.keys(G.tracks).map(function (i) { return G.tracks[i]; }).filter(function (t) { return t.parent === 1; })[0];
+    let dual = 0; for (const s0 of G.tl) { const a = s0.grid.nodes.some(function (n) { return n.laser && n.laser.firing && n.laser.targetId === 1; }), b = kidD && s0.grid.nodes.some(function (n) { return n.laser && n.laser.firing && n.laser.targetId === kidD.id; }); if (a && b) dual++; }
+    T('诱饵「闪 → 分」：预演里分出一颗高温子诱饵，两颗火球同时被两座塔照', !!kidD && kidD.cls === 'decoy' && dual > 0 && /分/.test(G.hit.kfs.map(function (r) { return ACT[r.k.action].ch; }).join('')), 'dual ' + dual + ' ticks');
+    lay('第 5 关诱饵双火球');
+    plugBtn('mirv', 2).click(); step();
+    T('分导改挂刺客舱：诱饵身上的「分」珠随之撤下', G.mount[2] === 'mirv' && !G.mount[1] && !G.plan.keyframes.some(function (k) { return k.action === 'SPLIT'; }), '');
+    newGame({ seq: 2, launches: { 1: { deg: 0, speed: 0.3, aim: 0, tick: 300 }, 2: { deg: 330, speed: 0.45, aim: -20, tick: 0 } }, keyframes: [{ id: 1, podId: 2, tick: 40, action: 'SPLIT', arg: -179 * D2R }] }); step();
+    const kS = G.plan.keyframes[0], rS = G.hit.kfs.filter(function (z) { return z.k === kS; })[0], pS = kfPos(kS), hS = Math.atan2(pS.vy, pS.vx);
+    const tgt = { x: wx(pS.x) + Math.cos(hS - 177 * D2R) * 80, y: wy(pS.y) - Math.sin(hS - 177 * D2R) * 80 };
+    pe('pointerdown', cv, rS.hx, rS.hy); pe('pointermove', window, tgt.x, tgt.y); step();
+    const rawK = drag ? drag.raw : 0, snapK = drag ? drag.snap : null, keep = kS.arg; kS.arg = rawK; const aRaw = kidLanding(2); kS.arg = keep; const aSnap = kidLanding(2), L1a = G.known0.grid.nodes[3].angle;
+    T('拖「分」的方向手柄：1° 一档，子弹头落点轻柔吸向咽喉塔 L1（绝不比原始输入更差）', snapK === 3 && Math.abs(OD.wrapPi(aSnap - L1a)) <= Math.abs(OD.wrapPi(aRaw - L1a)) + 1e-12 && Math.abs(kS.arg / D2R - Math.round(kS.arg / D2R)) < 1e-9,
+      '原始 ' + (rawK / D2R).toFixed(0) + '° 偏 ' + (Math.abs(OD.wrapPi(aRaw - L1a)) / D2R).toFixed(1) + '° → ' + (kS.arg / D2R).toFixed(0) + '° 偏 ' + (Math.abs(OD.wrapPi(aSnap - L1a)) / D2R).toFixed(1) + '°');
+    pe('pointerup', window, tgt.x, tgt.y); step();
+    const kidA = Object.keys(G.tracks).map(function (i) { return G.tracks[i]; }).filter(function (t) { return t.parent === 2; })[0], ka = G.aim['2k0'];
+    const hitK = G.deaths.filter(function (d) { return kidA && d.id === kidA.id && d.type === 'EMP_HIT'; })[0], sCut = hitK ? G.tl[hitK.tick] : null;
+    T('母子双弧线：母舱反冲轨 + 子弹头弹道同时画出；子弹头落点 ⚡ 标在 L1 上；L1 一瘫，预演里 L3 当场断电', !!kidA && !!G.tracks[2] && ka && ka.victims.indexOf(3) >= 0 && /子弹头预计砸中 L1/.test(texts()) && sCut && !sCut.grid.nodes[3].alive && !sCut.grid.nodes[5].powered && sCut.grid.nodes[5].alive && sCut.grid.nodes[6].powered,
+      hitK ? 'L1 hit @' + hitK.tick : 'no hit');
+    lay('第 5 关分导剪咽喉');
+    G.peek = -1; G.view = hitK ? hitK.tick + 4 : 0; step();
+    T('盘面同步到那一刻：L3 标「断电」', /L3 · 断电/.test(texts()), '');
+    G.view = 0;
+    plugBtn('prism', 0).click(); step();
+    newGame(clonePlan(lv().demo)); step();
+    $('bGo').click(); step(); G.exec.speed = 8;
+    ok = await until(function () { return G.phase === 'HUNT'; }, 15000);
+    T('挂分导进入猎杀定格：最后一击可在 点火 / 侧抛 / 分导 之间切换', ok && G.hunt.acts.join() === 'BURN,VENT,SPLIT' && $('huntSeg').querySelectorAll('button').length === 3, G.hunt ? G.hunt.acts.join() : '');
+    $('huntSeg').querySelector('[data-act="SPLIT"]').click(); step();
+    T('切到分导：引导气泡改成拖出子弹头方向', G.hunt.act === 'SPLIT' && /子弹头方向/.test(texts()), '');
+    let gH = G.hit.hunt; const hH = G.hunt.heading;
+    pe('pointerdown', cv, gH.x, gH.y); pe('pointermove', window, gH.x + Math.cos(hH + 1.2) * 70, gH.y - Math.sin(hH + 1.2) * 70); step(); pe('pointerup', window, gH.x + Math.cos(hH + 1.2) * 70, gH.y - Math.sin(hH + 1.2) * 70); step();
+    const kidH = Object.keys(G.tracks).map(function (i) { return G.tracks[i]; }).filter(function (t) { return t.parent === 2 && t.t0 >= G.hunt.t0; })[0];
+    T('定格分导：预演里分出子弹头（母子双弧线），切换条上打 ✓', !!G.hunt.kfs.SPLIT && !!kidH && /分导 ✓/.test($('huntSeg').textContent), '');
+    lay('第 5 关猎杀定格分导');
+    $('huntSeg').querySelector('[data-act="BURN"]').click(); step(); setHuntArg(-23 * D2R); dirty = true; step();
+    T('同拍组合：点火 + 分导两颗珠一起生效', planNow().keyframes.filter(function (k) { return k.tick === G.hunt.t0; }).map(function (k) { return k.action; }).sort().join() === 'BURN,SPLIT', '');
+    $('huntSeg').querySelector('[data-act="SPLIT"]').click(); step(); $('huntSeg').querySelector('[data-act="SPLIT"]').click(); step();
+    T('再点一次已定下的分导 = 撤掉；只留点火，预演命中核心', !G.hunt.kfs.SPLIT && !!G.hunt.kfs.BURN && G.preOutcome === 'GRID', $('hint').textContent);
+    $('huntSeg').querySelector('[data-act="BURN"]').click(); step();
+    $('bGo').click(); step(); G.exec.speed = 8;
+    ok = await until(function () { return G.phase === 'HARVEST'; }, 15000);
+    T('第 5 关挂分导：一镜到底斩首断网', ok && G.exec.phases.join('>') === 'EXEC>HUNT>EXEC>HARVEST', G.exec.phases.join('>'));
+    G.mount = {};
     G.forceDeck = null; tab(3);
     const bs = $('bReset'); bs.focus(); bs.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
     T('鼠标点过的按钮不留焦点', document.activeElement !== bs, '');
     const f1 = frames; await sleep(400);
     T('帧循环存活', frames - f1 > 5, 'frames+' + (frames - f1));
-    G.career = { funds: 0, plugins: 0, prism: false }; G.alert = false; G.plug = 0; G.plans = {}; G.scenario = 'R'; G.level = 1; newGame(); step();
+    G.career = { funds: 0, plugins: 0, prism: false, mirv: false, vaulted: {} }; G.alert = false; G.mount = {}; G.plans = {}; G.scenario = 'R'; G.level = 1; newGame(); step();
   } catch (err) { fail++; console.log('[selftest] FAIL exception :: ' + (err && err.stack ? err.stack : err)); }
   console.log('[selftest] DONE pass=' + pass + ' fail=' + fail);
 }
@@ -2372,7 +2599,7 @@ buildChrome(); resize(); newGame();
 window.addEventListener('resize', resize);
 if (window.ResizeObserver) new ResizeObserver(resize).observe(stage);
 requestAnimationFrame(frame);
-if (/[?&](selftest|debug)/.test(window.location.search)) window.ODUI = { G: G, V: V, pump: pump, newGame: newGame, clonePlan: clonePlan, layoutIssues: layoutIssues, wx: wx, wy: wy, tlX: tlX };   // 只给自动化截图用
+if (/[?&](selftest|debug)/.test(window.location.search)) window.ODUI = { G: G, V: V, pump: pump, newGame: newGame, clonePlan: clonePlan, layoutIssues: layoutIssues, wx: wx, wy: wy, tlX: tlX, huntHeading: huntHeading };   // 只给自动化截图用
 if (/[?&]selftest/.test(window.location.search)) setTimeout(selftest, 400);
 })();
 </script>
