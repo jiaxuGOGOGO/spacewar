@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="data:,">
-<title>轨道诡道：太阳系打击链 · M2</title>
+<title>轨道诡道：太阳系打击链 · M3</title>
 <style>
 :root{--bg:#04090f;--pn:#08131d;--ln:#143445;--tx:#9fdcee;--dim:#6b97a8;--hi:#e8fbff;--warn:#ffe04a;--bad:#ff5a5a;--ok:#5dffa0}
 *{box-sizing:border-box}
@@ -60,6 +60,11 @@ button.hot{border-color:#ff8a3c;color:#ffd9b0;background:#3a1a06;box-shadow:0 0 
 .card .loh{color:var(--warn);font-size:12px;margin:8px 0 2px;letter-spacing:1px}
 .card .lor{display:flex;align-items:center;justify-content:space-between;margin-top:4px}.card .lor span{font-size:12px;color:var(--hi);white-space:nowrap}
 .card .lor .seg{margin-top:0}.card .seg button:disabled{opacity:.35;cursor:default}
+.card .chk{font-size:12px;color:#ffb070;display:flex;align-items:center;gap:4px;cursor:pointer;white-space:nowrap}.card .chk input{margin:0;accent-color:#ff8a3c}
+.card input.link{width:100%;font:11px/1.4 monospace;background:#04090f;color:var(--hi);border:1px solid #1f566f;border-radius:3px;padding:3px 5px;margin-top:6px;user-select:text;-webkit-user-select:text}
+.card table.board td{padding:3px 0}.card .crown{color:var(--warn);font-size:15px;margin-top:6px;letter-spacing:1px}
+.curtain{position:absolute;inset:0;z-index:8;background:#020509;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center;color:var(--tx)}
+.curtain .big{font-size:30px;color:var(--hi);letter-spacing:6px}
 </style>
 </head>
 <body>
@@ -67,6 +72,7 @@ button.hot{border-color:#ff8a3c;color:#ffd9b0;background:#3a1a06;box-shadow:0 0 
   <header>
     <div class="ttl">轨道诡道</div>
     <div id="tabs" class="seg"></div>
+    <div class="seg"><button id="bDuel">⚔️ 双人对决</button></div>
     <span id="scnLbl" class="lbl">伪装罩下藏着</span><div id="scn" class="seg"></div>
     <div class="sp"></div>
     <button id="bDemo">观摩示范</button>
@@ -78,6 +84,7 @@ button.hot{border-color:#ff8a3c;color:#ffd9b0;background:#3a1a06;box-shadow:0 0 
     <div id="side" class="card right hidden"></div>
     <div id="menu" class="menu hidden"></div>
     <div id="banner" class="hidden"></div>
+    <div id="curtain" class="curtain hidden"></div>
   </main>
   <footer>
     <canvas id="tl"></canvas>
@@ -958,6 +965,7 @@ const LEVEL_TEXT = {
   2: { goal: '摸黑绕过两座激光塔，砸中主变电站', tips: ['母舱身边的<b>感知圈</b>碰到带电建筑，就会被看见', '点一下轨迹放一颗<b>憋</b>：感知圈缩小，但废热 4 秒憋满', '憋满前再放一颗<b>抛</b>：热球引走炮口，反冲帮你拐弯'] },
   3: { goal: '用诱饵骗开炮口，再砸中主变电站', tips: ['电网同时只带得动 <b>2</b> 座塔；塔连射 4 秒就过热冒烟', '给诱饵舱放一颗<b>闪</b>，把炮口骗过去烧到过热', '悬停任意轨迹，能看到同一时刻另一枚母舱在哪', '闯进<b>未知伪装罩</b>之后的预演只是猜测'] },
   4: { goal: '逼出藏在穹顶下的主变电站，再亲手一击断网', tips: ['三座穹顶下各是 主变电站 / 伏击炮 / 金库，每局洗牌', '塔连续开火，地下电缆就升温发光；烧满会照亮真核心', '核心一败露就<b>猎杀定格</b>：按住刺客舱拖出最后一击', '有东西在罩下待满 0.8 秒没挨打，那座就不是伏击炮'] },
+  D: { goal: '逼出守方藏起的主变电站并斩首；撬开金库就能逆转比分', tips: ['三座穹顶下是守方亲手扣的 主变电站 / 伏击炮 / 金库', '军械库全开放：棱镜与分导随意混搭', '明塔间的高架线是串联：根塔一瘫，子塔当场断电'] },
   5: { goal: '剪断咽喉塔，或逼出核心亲手斩首', tips: ['L3 / L4 不直连核心：只沿高架干线从 L1 / L2 取电', '同一条支路上两座塔一起开火，干线烧亮得更快', '咽喉塔一瘫，下游的塔当场断电、看不见你', '挂上<b>分导</b>：途中分出子弹头，先剪咽喉再斩首'] },
 };
 const KIND_NAME = { trap: '伏击炮', vault: '金库', substation: '主变电站' };
@@ -974,14 +982,15 @@ let drag = null, hover = null, dirty = false, chromeKey = '', frames = 0;
 const tsec = function (t) { return (t / C.TPS).toFixed(1) + ' 秒'; };
 const clamp = function (v, a, b) { return v < a ? a : v > b ? b : v; };
 const wx = function (x) { return V.cx + x * V.sc; }, wy = function (y) { return V.cy - y * V.sc; };
-const lv = function () { return LEVELS[G.level - 1]; };
+const lv = function () { return G.duel && G.duel.level ? G.duel.level : LEVELS[G.level - 1]; };     // 对决：守方布阵编译出的标准关卡对象
+const planKey = function () { return G.duel ? 'D' + G.duel.half : G.level; };
 const bodyName = function (id) {
   if (POD_NAME[id]) return POD_NAME[id];
   const tr = G.tracks && G.tracks[id]; if (tr && tr.parent) return tr.cls === 'decoy' ? '子诱饵' : 'EMP 子弹头';
   return '废热球';
 };
 /* ---------- 战前挂载：每种插件一局只有一件，每枚母舱最多挂一件 ---------- */
-function plugAvail() { return { prism: !!G.career.prism || G.level === 5, mirv: !!G.career.mirv }; }   // 直接跳到第 5 关：保底开放前序登场的棱镜
+function plugAvail() { return G.duel ? { prism: true, mirv: true } : { prism: !!G.career.prism || G.level === 5, mirv: !!G.career.mirv }; }   // 对决：攻方军械库全开放   // 直接跳到第 5 关：保底开放前序登场的棱镜
 function mountOf(id) { const m = G.deck ? G.mount[id] : null; return m && plugAvail()[m] ? m : null; }
 function capOf(id, a) { const A = ACT[a]; return a === 'SPLIT' ? (mountOf(id) === 'mirv' ? 1 : 0) : A.cap ? PODS[id][A.cap] : 0; }
 function setMount(plug, pod) {
@@ -995,7 +1004,7 @@ const esc = function (s) { return String(s).replace(/[&<>]/g, function (c) { ret
 /* ---------- 诚实边界：伪装罩内容只在探明 / 炸开后可读 ---------- */
 function cloakKnown(n) {
   if (n.type !== 'cloaked') return null;
-  if (n.revealed) return n.content ? n.content.type : null;
+  if (n.revealed || G.phase === 'ARCH' || (G.duel && G.phase === 'DEBRIEF')) return n.content ? n.content.type : null;   // 守方看得见自己扣的牌；对决结算翻开底牌
   if (G.harvest) {                                     // 搜刮时：炸开过的、或公开信息已能推出身份的（三选二只剩最后一座）
     const w = G.real[G.real.length - 1], k = OD.harvestKind(w.grid.nodes[n.id], G.harvest, w);
     if (k !== 'unknown') return k;
@@ -1152,25 +1161,28 @@ function cityLights(nodes) {
   return out;
 }
 function newGame(plan) {
-  const L = lv();
-  if (plan) G.plans[G.level] = plan; else if (!G.plans[G.level]) G.plans[G.level] = clonePlan(L.start);
-  G.plan = G.plans[G.level];
+  const L = lv(), K = planKey();
+  if (plan) G.plans[K] = plan; else if (!G.plans[K]) G.plans[K] = clonePlan(L.start);
+  G.plan = G.plans[K];
   for (const id of [1, 2]) if (G.mount[id] && !plugAvail()[G.mount[id]]) G.mount[id] = null;     // 没解锁的插件不能挂
   const nc = L.nodes.filter(function (n) { return n.type === 'cloaked'; }).length;
   G.hasCloak = nc === 1; G.deck = nc > 1;
-  if (L.id !== 4) G.alert = false;                       // 高警戒盲盒只在第 4 关
+  if (G.duel) G.alert = !!G.duel.spec.alert;             // 对决：液氮快冷由守方决定
+  else if (L.id !== 4) G.alert = false;                  // 高警戒盲盒只在第 4 关
   // 盲盒掷骰只发生在界面层，模拟核心里没有随机数（forceDeck 只给自动化测试用）；牌池按关卡（第 5 关只发 5 副）
   const pool = L.decks || OD.DECKS;
-  if (G.deck) G.secret = G.forceDeck && pool.indexOf(G.forceDeck) >= 0 ? G.forceDeck : pool[Math.floor(Math.random() * pool.length)];
+  if (G.duel) G.secret = G.duel.spec.deck;               // 对决：底牌是守方亲手扣下的
+  else if (G.deck) G.secret = G.forceDeck && pool.indexOf(G.forceDeck) >= 0 ? G.forceDeck : pool[Math.floor(Math.random() * pool.length)];
   else G.secret = G.scenario === 'R' ? (Math.random() < 0.5 ? 'A' : 'B') : G.scenario;
   G.real0 = OD.buildWorld(L, G.secret, { alert: G.deck && G.alert }); G.known0 = OD.maskWorld(G.real0);
   G.depth = gridDepth(G.real0); G.lights = cityLights(G.known0.grid.nodes); G.snapOut = snapRange(G.known0.grid.nodes);
   G.phase = 'PLAN'; G.view = 0; G.peek = -1; G.real = null; G.exec = null; G.harvest = null; G.result = null; G.sel = null; G.check = null; G.planTracks = null; G.hunt = null;
-  G.fx = { stopUntil: 0, slowUntil: 0, shakeFrom: 0, shakeDur: 1, shakeAmp: 0, flashFrom: -1e9, bannerUntil: 0, boom: null };
+  G.fx = freshFx();
   drag = null; hover = null; dirty = false;
-  closeMenu(); $('banner').classList.add('hidden');
+  closeMenu(); $('banner').classList.add('hidden'); $('curtain').classList.add('hidden');
   recompute(); renderBrief(); renderSide(); refreshChrome();
 }
+function freshFx() { return { stopUntil: 0, slowUntil: 0, shakeFrom: 0, shakeDur: 1, shakeAmp: 0, flashFrom: -1e9, bannerUntil: 0, boom: null }; }
 function shake(from, dur, amp) { const fx = G.fx; fx.shakeFrom = from; fx.shakeDur = dur; fx.shakeAmp = amp; }
 function showBanner(text, until) { const b = $('banner'); b.textContent = text; b.classList.remove('hidden'); G.fx.bannerUntil = until; }
 
@@ -1258,7 +1270,7 @@ function finishExec() {
   const ex = G.exec; if (!ex || G.phase !== 'EXEC') return;
   G.view = ex.end;
   if (ex.outcome === 'GRID') { G.phase = 'HARVEST'; G.harvest = OD.harvestInit(lv()); }
-  else { G.phase = 'DEBRIEF'; G.result = OD.settle(lv(), G.real, ex.outcome, null); }
+  else { G.phase = 'DEBRIEF'; G.result = OD.settle(lv(), G.real, ex.outcome, null); if (G.duel) duelRecord(); }
   ex.phases.push(G.phase);
   renderSide(); refreshChrome();
 }
@@ -1272,15 +1284,186 @@ function harvestPick(id) {
 function finishHarvest() {
   if (G.phase !== 'HARVEST') return;
   G.result = OD.settle(lv(), G.real, 'GRID', G.harvest);
-  G.career.funds += G.result.funds; G.career.plugins += G.result.plugins;
-  // 第 3 / 4 / 5 关首次撬开金库：按序永久解锁还没有的真插件（先 💎 逆向棱镜，再 🛰️ 分导子母弹头）
-  const L = lv();
-  if (G.result.plugins > 0 && L.id >= 3 && !G.career.vaulted[L.id]) {
-    G.career.vaulted[L.id] = true;
-    const nx = !G.career.prism ? 'prism' : !G.career.mirv ? 'mirv' : null;
-    if (nx) { G.career[nx] = true; G.result.unlock = nx; }
+  if (G.duel) duelRecord();                          // 对决只记两边的破壁得分，不碰单人战役的军费与解锁
+  else {
+    G.career.funds += G.result.funds; G.career.plugins += G.result.plugins;
+    // 第 3 / 4 / 5 关首次撬开金库：按序永久解锁还没有的真插件（先 💎 逆向棱镜，再 🛰️ 分导子母弹头）
+    const L = lv();
+    if (G.result.plugins > 0 && L.id >= 3 && !G.career.vaulted[L.id]) {
+      G.career.vaulted[L.id] = true;
+      const nx = !G.career.prism ? 'prism' : !G.career.mirv ? 'mirv' : null;
+      if (nx) { G.career[nx] = true; G.result.unlock = nx; }
+    }
+    const st = careerStore(); if (st) careerSave(st);  // 刷新页面不丢进度
   }
   G.phase = 'DEBRIEF'; renderSide(); refreshChrome();
+}
+
+/* ---------- 单人战役进度的轻量持久化（localStorage；自测与对决模式下不读不写，任何异常都吞掉） ---------- */
+const CAREER_KEY = 'orbital-deception.career.v1';
+function careerStore() {
+  if (/[?&]selftest/.test(window.location.search) || G.duel) return null;
+  try { return window.localStorage || null; } catch (e) { return null; }
+}
+function careerSave(st) {
+  try { st.setItem(CAREER_KEY, JSON.stringify({ prism: !!G.career.prism, mirv: !!G.career.mirv, vaulted: G.career.vaulted, funds: G.career.funds, plugins: G.career.plugins })); return true; }
+  catch (e) { return false; }
+}
+function careerLoad(st) {
+  try {
+    const o = JSON.parse(st.getItem(CAREER_KEY) || 'null'); if (!o || typeof o !== 'object') return false;
+    const v = {}; for (const k of ['3', '4', '5']) if (o.vaulted && o.vaulted[k] === true) v[k] = true;
+    G.career = { funds: Number.isFinite(o.funds) ? o.funds : 0, plugins: Number.isFinite(o.plugins) ? o.plugins : 0, prism: o.prism === true, mirv: o.mirv === true && o.prism === true, vaulted: v };
+    return true;
+  } catch (e) { return false; }
+}
+
+/* ---------- ⚔️ 双人对决：守方设局（ARCH）→ 黑幕交接（CURTAIN）→ 攻方破壁（PLAN…DEBRIEF，与单人关卡同一套流程） ----------
+ * 守方布阵 G.duel.spec 只经 OD.duelCheck 校验、OD.duelLevel 编译成标准关卡对象，再交给现成的 buildWorld；界面层不加任何物理。
+ * 上半场 P1 设局 / P2 破壁，下半场互换；比较两次破壁得分决出胜者。 */
+const DUEL_KIND = { S: { icon: '⚡', short: '变电', name: '主变电站' }, T: { icon: '💥', short: '伏击', name: '伏击炮' }, V: { icon: '💎', short: '金库', name: '金库' } };
+const DUEL_WHY = { FORMAT: '格式不对', CHECKSUM: '校验位不符（链接被改过）', DECK: '底牌不合法', TOWER_COUNT: '明塔数量或角度越界', DOME_SECTOR: '穹顶越出 110°–250°',
+  DOME_GAP: '穹顶挤得太近', TOWER_CORE: '明塔插进了穹顶腹地', TOWER_DOME: '明塔贴着穹顶', TOWER_GAP: '明塔扎堆（叠塔）', CHAIN: '供电线成环或子塔挂子塔', ROOTS: '直连核心的根塔不足 2 座' };
+const DUEL_CLAMP = { DOME_SECTOR: '穹顶只能在背光夜半球 110°–250°', DOME_GAP: '穹顶之间至少 35°', TOWER_CORE: '明塔不能插进穹顶腹地', TOWER_DOME: '明塔离穹顶至少 35°', TOWER_GAP: '明塔之间至少 45°' };
+function duelDefault() { return { domes: [145, 180, 215], towers: [75, 285, 30, 330], parent: [-1, -1, 0, 1], deck: 'STV', alert: 0 }; }
+function duelSides() { const h = G.duel.half; return { def: h === 1 ? 'P1' : 'P2', atk: h === 1 ? 'P2' : 'P1', half: h === 1 ? '上半场' : '下半场' }; }
+function specWith(f) { const sp = JSON.parse(JSON.stringify(G.duel.spec)); f(sp); return sp; }
+function duelStart() {                         // 新一轮：比分清零，上半场 P1 设局
+  closeMenu(); G.duel = { half: 1, spec: duelDefault(), level: null, res: {}, fromCode: false, link: '' }; G.mount = {}; delete G.plans.D1; delete G.plans.D2;
+  enterArch();
+}
+function enterArch() {
+  G.phase = 'ARCH'; G.sel = null; G.hunt = null; G.harvest = null; G.real = null; G.exec = null; G.result = null; G.check = null; G.planTracks = null;
+  G.fx = freshFx(); drag = null; hover = null; dirty = false; G.duel.link = '';
+  $('banner').classList.add('hidden'); $('curtain').classList.add('hidden');
+  archRefresh();
+}
+/** 布阵 → 现成的 buildWorld（守方看得见自己扣的牌）；只画盘面，不跑预演 */
+function archRefresh() {
+  const sp = G.duel.spec, L = OD.duelLevel(sp);
+  G.duel.level = L; G.hasCloak = false; G.deck = true; G.alert = !!sp.alert; G.secret = sp.deck;
+  G.real0 = OD.buildWorld(L, sp.deck, { alert: !!sp.alert }); G.known0 = G.real0; G.tl = [G.real0];
+  G.depth = gridDepth(G.real0); G.lights = cityLights(G.real0.grid.nodes); G.snapOut = snapRange(G.real0.grid.nodes);
+  G.plan = clonePlan(L.start); G.tracks = {}; G.deaths = []; G.aim = {}; G.aimNodes = G.real0.grid.nodes; G.events = [];
+  G.horizon = -1; G.exposeAt = -1; G.coreId = -1; G.preOutcome = null; G.view = 0; G.peek = -1;
+  renderBrief(); renderSide(); chromeKey = ''; refreshChrome();
+}
+/** 拖拽限位：在原始角两侧由近及远找第一个让整份布阵仍合法的整度数（越界 / 贴罩 / 叠塔都被挡住或推到最近的合法位置） */
+function archMove(id, raw) {
+  const sp = G.duel.spec, isDome = id < 3, i = isDome ? id : id - 3, put = function (x, a) { if (isDome) x.domes[i] = a; else x.towers[i] = a; };
+  raw = ((Math.round(raw) % 360) + 360) % 360;
+  const why0 = OD.duelCheck(specWith(function (x) { put(x, raw); }));
+  for (let d = 0; d <= 180; d++) for (const sg of d ? [1, -1] : [1]) {
+    const a = (raw + sg * d + 360) % 360, t = specWith(function (x) { put(x, a); });
+    if (OD.duelCheck(t) === '') { put(sp, a); return { deg: a, raw: raw, why: why0 }; }
+  }
+  return { deg: isDome ? sp.domes[i] : sp.towers[i], raw: raw, why: why0 };
+}
+function archDrag(d, m) {
+  const a = Math.atan2(-(m.y - V.cy), m.x - V.cx) / D2R;
+  if (!d.moved && near(m.x, m.y, d.x, d.y, 4)) return;
+  d.moved = true; const r = archMove(d.id, a); d.clamp = r.why ? DUEL_CLAMP[r.why] || '' : ''; d.deg = r.deg; d.rawDeg = r.raw; dirty = true;
+}
+function archParentOK(i, q) { return OD.duelCheck(specWith(function (x) { x.parent[i] = q; })) === ''; }
+function archSetParent(i, q) { if (archParentOK(i, q)) { G.duel.spec.parent[i] = q; archRefresh(); } }
+function archSetKind(i, k) {                   // 给第 i 座穹顶扣上 k，原来扣着 k 的那座换成它原来的牌：三张牌始终是一副排列
+  const d = G.duel.spec.deck.split(''), j = d.indexOf(k); d[j] = d[i]; d[i] = k; G.duel.spec.deck = d.join(''); archRefresh();
+}
+function archClick(id) {                       // 点穹顶 = 轮换底牌；点明塔 = 在合法的供电方式里轮换（根塔 → 挂 Lk …）
+  const sp = G.duel.spec;
+  if (id < 3) { archSetKind(id, 'STV'['STV'.indexOf(sp.deck[id]) === 2 ? 0 : 'STV'.indexOf(sp.deck[id]) + 1]); return; }
+  const i = id - 3, opts = [-1].concat(sp.towers.map(function (x, k) { return k; }).filter(function (k) { return k !== i; })).filter(function (q) { return archParentOK(i, q); });
+  const at = opts.indexOf(sp.parent[i]); archSetParent(i, opts[(at + 1) % opts.length]);
+}
+function archSetN(n) {
+  const sp = G.duel.spec; if (sp.towers.length === n) return;
+  if (n === 3) { sp.towers.pop(); sp.parent.pop(); for (let i = 0; i < 3; i++) if (sp.parent[i] >= 3) sp.parent[i] = -1; }
+  else {                                       // 补一座：合法角里离其它明塔最远的那一个
+    let best = -1, bd = -1;
+    for (let a = 0; a < 360; a++) { const t = specWith(function (x) { x.towers.push(a); x.parent.push(-1); }); if (OD.duelCheck(t)) continue; let md = 999; for (const x of sp.towers) md = Math.min(md, OD.degGap(a, x)); if (md > bd) { bd = md; best = a; } }
+    if (best < 0) return;
+    sp.towers.push(best); sp.parent.push(-1);
+  }
+  archRefresh();
+}
+function archCanFour() { const sp = G.duel.spec; if (sp.towers.length === 4) return true; for (let a = 0; a < 360; a++) if (!OD.duelCheck(specWith(function (x) { x.towers.push(a); x.parent.push(-1); }))) return true; return false; }
+function archDone() {                          // 布阵完毕 → 黑幕交接（底牌从此只活在真实世界里）
+  if (G.phase !== 'ARCH' || OD.duelCheck(G.duel.spec)) return;
+  const S = duelSides(); drag = null; hover = null;
+  G.duel.level = OD.duelLevel(G.duel.spec); G.tl = [OD.maskWorld(G.real0)]; G.phase = 'CURTAIN';
+  $('curtain').innerHTML = '<div class="big">🔒 黑幕交接</div><div>' + S.half + '：' + S.def + ' 已扣好三张底牌。请把屏幕交给 <b>' + S.atk + '</b>（攻方），' + S.def + ' 别偷看</div>' +
+    '<button id="cReveal" class="go">🎬 我是 ' + S.atk + ' · 揭幕开打</button>';
+  $('curtain').classList.remove('hidden'); renderBrief(); renderSide(); chromeKey = ''; refreshChrome();
+}
+function duelReveal() { if (G.phase !== 'CURTAIN') return; G.mount = {}; delete G.plans['D' + G.duel.half]; newGame(); }
+function duelHalf2() { G.duel.half = 2; G.duel.spec = duelDefault(); G.mount = {}; delete G.plans.D2; enterArch(); }
+/** 战书链接：打开即进入攻方破壁；非法码由同一个校验器挡下，安全回退到单人战役 */
+function duelFromCode(code) {
+  const r = OD.duelDecode(code);
+  if (!r.ok) { G.duel = null; G.notice = '⚠ 战书无效：' + (DUEL_WHY[r.why] || r.why) + ' · 已回到单人战役'; return false; }
+  G.duel = { half: 1, spec: r.spec, level: OD.duelLevel(r.spec), res: {}, fromCode: true, link: '' }; G.mount = {}; delete G.plans.D1; delete G.plans.D2;
+  return true;
+}
+function duelCopy(inputId) {
+  const url = window.location.href.split('#')[0] + '#duel=' + OD.duelEncode(G.duel.spec), el = $(inputId), note = $(inputId + 'Note');
+  G.duel.link = url;
+  if (el) { el.value = url; el.classList.remove('hidden'); try { el.select(); } catch (e) { /* 只是选中文字 */ } }
+  const say = function (t) { if (note) note.textContent = t; };
+  say('链接在上面：选中复制，发给对手');
+  try { if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(url).then(function () { say('已复制战书链接，发给对手就能直接破壁'); }, function () { say('浏览器没让复制：请手动复制上面的链接'); }); }
+  catch (e) { say('浏览器没让复制：请手动复制上面的链接'); }
+}
+/** 记一笔破壁战绩：得分、评级，以及金库 / 伏击炮的真相 */
+function duelRecord() {
+  const R = G.result, nodes = G.real0.grid.nodes, trapId = nodes.filter(function (n) { return n.content && n.content.type === 'trap'; })[0].id;
+  let trap = false; for (const s of G.real) for (const e of s.events) if (e.type === 'KILL' && e.cause.by.indexOf(trapId) >= 0 && PODS[e.subject] && PODS[e.subject].payload === 'emp') trap = true;
+  G.duel.res[G.duel.half] = { score: R.score, grade: R.grade, outcome: R.outcome, grid: R.outcome === 'GRID', vault: !!(G.harvest && G.harvest.plugins > 0), trap: trap,
+    trapLooted: !!(G.harvest && G.harvest.destroyed[trapId]), spec: JSON.parse(JSON.stringify(G.duel.spec)) };
+}
+function archHtml() {
+  const sp = G.duel.spec, S = duelSides(), n = sp.towers.length;
+  let h = '<div class="no">⚔️ ' + S.half + ' · ' + S.def + ' 守方设局</div><div class="hd">诡道对决 · 布阵</div><div class="sub">拖圆环上的建筑布阵，越界自动限位</div>' +
+    '<div class="loh">明塔编制</div><div class="lor"><div class="seg" id="arN"><button data-n="3"' + (n === 3 ? ' class="on"' : '') + '>3 座</button><button data-n="4"' + (n === 4 ? ' class="on"' : '') + (archCanFour() ? '' : ' disabled') + '>4 座</button></div>' +
+    '<label class="chk" title="明塔散热翻倍，过热 2 秒就恢复"><input type="checkbox" id="arAlert"' + (sp.alert ? ' checked' : '') + '>❄️ 液氮快冷</label></div>' +
+    '<div class="loh">底牌暗扣 · 每座穹顶扣一张</div>';
+  for (let i = 0; i < 3; i++) h += '<div class="lor"><span>穹顶 ' + (i + 1) + ' · ' + sp.domes[i] + '°</span><div class="seg" data-dome="' + i + '">' + 'STV'.split('').map(function (k) {
+    return '<button data-k="' + k + '"' + (sp.deck[i] === k ? ' class="on"' : '') + '>' + DUEL_KIND[k].icon + DUEL_KIND[k].short + '</button>'; }).join('') + '</div></div>';
+  h += '<div class="loh">供电线 · 根塔直连核心，子塔挂根塔</div>';
+  for (let i = 0; i < n; i++) {
+    const opts = [-1].concat(sp.towers.map(function (x, k) { return k; }).filter(function (k) { return k !== i; }));
+    h += '<div class="lor"><span>L' + (i + 1) + ' · ' + sp.towers[i] + '°</span><div class="seg" data-tower="' + i + '">' + opts.map(function (q) {
+      return '<button data-p="' + q + '"' + (sp.parent[i] === q ? ' class="on"' : '') + (sp.parent[i] !== q && !archParentOK(i, q) ? ' disabled' : '') + '>' + (q < 0 ? '根塔' : '挂L' + (q + 1)) + '</button>'; }).join('') + '</div></div>';
+  }
+  return h + '<div class="btns"><button id="arCopy">🔗 复制战书</button></div><input class="link hidden" id="arLink" readonly><div class="plugHint" id="arLinkNote"></div>';
+}
+function duelBrief() {
+  const S = duelSides(), sp = G.duel.spec, X = LEVEL_TEXT.D;
+  if (G.phase === 'ARCH') return archHtml();
+  if (G.phase === 'CURTAIN') return '<div class="no">⚔️ ' + S.half + '</div><div class="hd">黑幕交接中</div><div class="sub">底牌已扣下，攻方就位后揭幕</div>';
+  return '<div class="no">⚔️ ' + S.half + ' · ' + S.atk + ' 破壁' + (G.duel.fromCode ? ' · 战书' : '') + '</div><div class="hd">诡道对决 · 设局 vs 破壁</div>' +
+    (sp.alert ? '<div class="alert">守方开了液氮快冷：明塔散热翻倍，过热 2 秒就恢复</div>' : '') + '<div class="goal">' + X.goal + '</div>' + huntHtml() + loadoutHtml() +
+    '<ul>' + X.tips.map(function (t) { return '<li>' + t + '</li>'; }).join('') + '</ul>';
+}
+function duelSide() {
+  const D = G.duel, S = duelSides(), R = G.result, res = D.res[D.half], sp = res.spec, nodes = G.real0.grid.nodes;
+  const head = res.vault ? '识破空城计 · 满贯夺库' : res.trap ? '踩中伏击炮折戟' : res.grid ? '斩首成功 · 金库未动' : '破壁失败';
+  let h = '<div class="grade" id="grade">' + R.grade + '</div><div class="hd">' + S.half + ' · ' + S.atk + ' 破壁</div><div class="sub" id="duelHead">' + head + ' · ' + R.score + ' 分</div>' +
+    '<div class="loh">翻开 ' + S.def + ' 的三张底牌</div><table id="duelTruth">';
+  for (let i = 0; i < 3; i++) {
+    const k = sp.deck[i], K = DUEL_KIND[k];
+    const st = k === 'S' ? (res.grid ? '被斩首' : '守住了') : k === 'V' ? (res.vault ? '被撬走' : '守住了') : res.trap ? '击落刺客舱' : res.trapLooted ? '被摧毁' : '没咬到人';
+    h += '<tr><td>穹顶 ' + (i + 1) + ' · ' + sp.domes[i] + '°</td><td>' + K.icon + ' ' + K.name + ' · ' + st + '</td></tr>';
+  }
+  h += '</table><div class="loh">攻守互换赛</div><table class="board" id="duelBoard">';
+  const row = function (hf, atk) { const r = D.res[hf]; return '<tr><td>' + (hf === 1 ? '上半场' : '下半场') + ' · ' + atk + ' 破壁</td><td>' + (r ? r.score + ' 分 · ' + r.grade : '—') + '</td></tr>'; };
+  h += row(1, 'P2') + row(2, 'P1') + '</table>';
+  if (D.res[1] && D.res[2]) {
+    const a = D.res[1].score, b = D.res[2].score;
+    h += '<div class="crown" id="duelCrown">' + (a === b ? '🤝 平局：两边破壁同分' : '👑 ' + (a > b ? 'P2' : 'P1') + ' 胜出 · 领先 ' + Math.abs(a - b) + ' 分') + '</div>';
+  }
+  h += '<div class="btns">' + (D.half === 1 ? '<button id="dHalf2" class="pri">🔄 进入下半场 · 互换攻守</button>' : '') + '<button id="dCopy">🔗 复制此局战书</button><button id="dAgain">🔁 再战一轮</button></div>' +
+    '<input class="link hidden" id="dLink" readonly><div class="plugHint" id="dLinkNote"></div>';
+  return h;
 }
 
 /* ---------- DOM：关卡说明、搜刮 / 结算卡片、顶栏 ---------- */
@@ -1303,6 +1486,7 @@ function huntHtml() {                          // 猎杀定格：最后一击可
     return '<button data-act="' + a + '"' + (H.act === a ? ' class="on"' : '') + '><b>' + ACT[a].ch + '</b>' + (a === 'BURN' ? '点火' : a === 'VENT' ? '侧抛' : '分导') + (H.kfs[a] ? ' ✓' : '') + '</button>'; }).join('') + '</div>';
 }
 function renderBrief() {
+  if (G.duel) { $('brief').innerHTML = duelBrief(); return; }
   const L = lv(), X = LEVEL_TEXT[L.id];
   if (G.alert) {                                   // 高警戒盲盒：同一拓扑、同一套物理，只是明塔的散热与过热恢复变了
     $('brief').innerHTML = '<div class="no">第 ' + L.id + ' 关 · 高警戒盲盒</div><div class="hd">' + L.title + ' · ' + L.goal + '</div>' +
@@ -1310,7 +1494,7 @@ function renderBrief() {
       '<ul><li>棱镜把激光沿光束反烧回去：照它的塔 2 秒就过热</li><li>但塔开火不满 2.5 秒，电缆就烧不亮，核心不会败露</li></ul>';
     return;
   }
-  $('brief').innerHTML = '<div class="no">第 ' + L.id + ' 关</div><div class="hd">' + L.title + ' · ' + L.goal + '</div><div class="goal">' + X.goal + '</div>' + huntHtml() + loadoutHtml() + '<ul>' +
+  $('brief').innerHTML = (G.notice ? '<div class="note" id="notice">' + esc(G.notice) + '</div>' : '') + '<div class="no">第 ' + L.id + ' 关</div><div class="hd">' + L.title + ' · ' + L.goal + '</div><div class="goal">' + X.goal + '</div>' + huntHtml() + loadoutHtml() + '<ul>' +
     X.tips.map(function (t) { return '<li>' + t + '</li>'; }).join('') + '</ul>';
 }
 function lootLine(l, nodes) {
@@ -1333,7 +1517,8 @@ function renderSide() {
       H.log.map(function (l, i) { return '<div' + (i === H.log.length - 1 ? ' class="new"' : '') + '>' + lootLine(l, nodes) + '</div>'; }).join('') + '</div>' +
       (H.subDown ? '' : '<div class="note">主变电站还没轰平：现在收工不算过关</div>') +
       '<div class="btns"><button id="hDone" class="pri">收工结算</button></div>';
-  } else {
+  } else if (G.duel) h = duelSide();
+  else {
     const R = G.result, L = lv(), emp = G.deaths.filter(function (d) { return PODS[d.id] && PODS[d.id].payload === 'emp'; })[0];
     const title = R.outcome === 'GRID' ? (R.pass ? '突袭成功' : '电网瘫痪，主变电站还在') : R.outcome === 'TIMEOUT' ? '突袭失败：超时' : '突袭失败';
     const rowName = function (r) { return r.k === 'COST' ? '出击成本 · ' + POD_NAME[r.x] : r.k === 'GRID' ? '切断电网' : r.k === 'SPEED' ? '速战奖励 · ' + tsec(r.x) + '断网' : '搜刮所得'; };
@@ -1358,6 +1543,8 @@ function buildChrome() {
 }
 function hintText() {
   const P = G.phase;
+  if (P === 'ARCH') return drag && drag.clamp ? '已限位：' + drag.clamp : '拖圆环上的穹顶 / 明塔换位置；点穹顶换底牌，点明塔换供电线';
+  if (P === 'CURTAIN') return '黑幕交接：攻方就位后点「揭幕开打」';
   if (P === 'EXEC') return '突袭进行中…';
   if (P === 'HUNT') {
     const H = G.hunt, emps = G.deaths.filter(function (d) { return d.tick > H.t0 && (d.id === 2 || (G.tracks[d.id] && G.tracks[d.id].parent === 2)) && d.type !== 'IMPACT'; });
@@ -1381,12 +1568,13 @@ function hintText() {
   return '预演：' + deathText(emp, true) + (emp.hit ? ' —— 可以发射' : '');
 }
 function refreshChrome() {
-  const P = G.phase, hint = hintText(), key = [P, G.level, G.scenario, G.hasCloak, G.alert, G.exec ? G.exec.speed : 0, hint].join('|');
+  const P = G.phase, hint = hintText(), key = [P, G.level, G.duel ? G.duel.half : 0, G.scenario, G.hasCloak, G.alert, G.exec ? G.exec.speed : 0, hint].join('|');
   if (key === chromeKey) return; chromeKey = key;
-  for (const b of $('tabs').children) b.classList.toggle('on', +b.dataset.lv === G.level);
+  for (const b of $('tabs').children) b.classList.toggle('on', !G.duel && +b.dataset.lv === G.level);
+  $('bDuel').classList.toggle('on', !!G.duel); $('bDemo').classList.toggle('hidden', !!G.duel);
   for (const b of $('scn').children) b.classList.toggle('on', b.dataset.sc === G.scenario);
   $('scn').classList.toggle('hidden', !G.hasCloak); $('scnLbl').classList.toggle('hidden', !G.hasCloak);
-  $('bGo').textContent = P === 'PLAN' ? '🚀 发射突袭' : P === 'HUNT' ? '⚡ 致命一击' : P === 'EXEC' ? (G.exec.speed > 1 ? '▶ 恢复原速' : '⏩ 快进') : P === 'HARVEST' ? '收工结算' : '再来一局';
+  $('bGo').textContent = P === 'DEBRIEF' && G.duel ? (G.duel.half === 1 ? '🔄 进入下半场' : '🔁 再战一轮') : P === 'ARCH' ? '🔒 布阵完毕 · 黑幕交接' : P === 'CURTAIN' ? '🎬 揭幕开打' : P === 'PLAN' ? '🚀 发射突袭' : P === 'HUNT' ? '⚡ 致命一击' : P === 'EXEC' ? (G.exec.speed > 1 ? '▶ 恢复原速' : '⏩ 快进') : P === 'HARVEST' ? '收工结算' : '再来一局';
   $('bGo').classList.toggle('hunt', P === 'HUNT');
   $('hint').textContent = hint;
 }
@@ -1497,10 +1685,11 @@ function buildObstacles(T) {                // 会压住文字的小图标：建
   const o = [], b = [], add = function (arr, x, y, r, s) { arr.push({ x: x - r, y: y - r, w: 2 * r, h: 2 * r, cx: x, cy: y, s: s }); };
   for (const n of G.tl[0].grid.nodes) add(o, wx(n.x), wy(n.y), 10, '建筑');
   if (G.phase === 'PLAN') {
+    layoutBeads();
     for (const id of lv().pods) { const g = launchGeom(id); add(o, wx(g.x), wy(g.y), 9, '发射点'); add(o, wx(g.tx), wy(g.ty), 7, '箭头尖'); add(o, wx((g.x + g.tx) / 2), wy((g.y + g.ty) / 2), 4, '箭头'); }
     for (const k of G.plan.keyframes) {
       if (lv().pods.indexOf(k.podId) < 0) continue;
-      const p = kfPos(k), x = wx(p.x), y = wy(p.y); add(o, x, y, 11, '动作珠');
+      const p = kfPos(k), bp = G.beadPos[k.id], x = bp.x, y = bp.y; add(o, x, y, 11, '动作珠');
       if (ACT[k.action].dir) { const dr = Math.atan2(p.vy, p.vx) + k.arg; add(o, x + Math.cos(dr) * 42, y - Math.sin(dr) * 42, 6, '方向手柄'); }
     }
     for (const d of G.deaths) if (d.id < 10) add(o, wx(d.x), wy(d.y), 7, '阵亡标记');
@@ -1517,6 +1706,24 @@ function buildObstacles(T) {                // 会压住文字的小图标：建
     b.push(r); if (still) o.push(r);
   }
   G.obst = o; G.obstB = b;
+}
+/** 动作珠避让：时刻相近的珠（如同轨相隔 ≤ 14 tick 的「闪」「分」）在盘面上会叠成一颗。按 母舱 → 时刻 依次摆放，
+ *  与已摆好的珠不足 22px 时沿轨迹法线轻轻错开（13 / 22 / 31px，两侧交替），真实生效点留一个小点和一根引线 */
+const BEAD_GAP = 22;
+function layoutBeads() {
+  const out = {}, placed = [], ks = G.plan.keyframes.filter(function (k) { return lv().pods.indexOf(k.podId) >= 0; }).slice();
+  ks.sort(function (a, b) { return a.podId - b.podId || a.tick - b.tick || a.id - b.id; });
+  for (const k of ks) {
+    const p = kfPos(k), x = wx(p.x), y = wy(p.y), v = Math.sqrt(p.vx * p.vx + p.vy * p.vy) || 1, nx = p.vy / v, ny = p.vx / v;   // 屏幕速度 (vx, -vy) 的法线
+    let best = null;
+    for (const off of [0, 13, -13, 22, -22, 31, -31]) {
+      const bx = x + nx * off, by = y + ny * off;
+      if (placed.every(function (q) { return (q.x - bx) * (q.x - bx) + (q.y - by) * (q.y - by) >= BEAD_GAP * BEAD_GAP; })) { best = { x: bx, y: by }; break; }
+    }
+    if (!best) best = { x: x, y: y };
+    out[k.id] = { x: best.x, y: best.y, tx: x, ty: y }; placed.push(best);
+  }
+  G.beadPos = out;
 }
 function placeLabel(ax, ay, c0, s0, items, off) {   // 几行标注贴在锚点外侧：默认径向朝外，被手柄 / 动作珠 / 别的文字占了、或者出界了，就换个方位
   let W = 0; for (const it of items) W = Math.max(W, it.w);
@@ -1681,6 +1888,7 @@ function drawNodes(s, T, ts) {
     } else if (n.type === 'laser') {
       const L = n.laser, live = b > 0, col = drawTurret(L, px, py, n.angle, live, ts, false);
       items.push(tItem(n.name + (!n.alive ? ' · 瘫痪' : !live ? ' · 断电' : L.overheat > 0 ? ' · 过热 ' + (L.overheat / C.TPS).toFixed(1) + ' 秒' : L.firing ? ' · 开火' : L.on ? ' · 转向' : ''), col));
+      if (G.phase === 'ARCH') { const q = G.duel.spec.parent[n.id - 3]; items.push(tItem(q < 0 ? '根塔 · 直连核心' : '子塔 · 挂 L' + (q + 1), q < 0 ? COL.grid : COL.warn)); }
       if (live) items.push(L.overheat > 0 ? barItem(L.overheat / (L.ohTicks || C.OVERHEAT_TICKS), '#ff9a3c') : barItem(L.waste / C.LASER_WASTE_MAX, L.waste > C.LASER_WASTE_MAX * 0.7 ? COL.beam : '#ff9a3c'));
     } else if (n.type === 'vault') { drawVault(px, py); items.push(tItem('金库', COL.gold)); }
     else {
@@ -1876,7 +2084,11 @@ function drawHandles(ts) {
   }
   for (const k of G.plan.keyframes) {
     if (lv().pods.indexOf(k.podId) < 0) continue;
-    const A = ACT[k.action], p = kfPos(k), x = wx(p.x), y = wy(p.y), sel = k.id === G.sel, col = p.bad ? COL.det : A.col, rec = { k: k, x: x, y: y, hx: null, hy: null };
+    const A = ACT[k.action], p = kfPos(k), bp = G.beadPos[k.id], x = bp.x, y = bp.y, sel = k.id === G.sel, col = p.bad ? COL.det : A.col, rec = { k: k, x: x, y: y, hx: null, hy: null };
+    if (x !== bp.tx || y !== bp.ty) {           // 错开摆放：引线连回真实生效点
+      ctx.strokeStyle = col; ctx.globalAlpha = 0.7; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(bp.tx, bp.ty); ctx.lineTo(x, y); ctx.stroke();
+      ctx.fillStyle = col; ctx.beginPath(); ctx.arc(bp.tx, bp.ty, 2.4, 0, TAU); ctx.fill(); ctx.globalAlpha = 1;
+    }
     if (A.dir) {
       const dr = Math.atan2(p.vy, p.vx) + k.arg, hx = x + Math.cos(dr) * 42, hy = y - Math.sin(dr) * 42;
       arrow(x, y, hx, hy, col, 1.8);
@@ -1944,6 +2156,26 @@ function drawHunt(ts) {
   if (!H.kfs[H.act]) bubble(g.x, g.y, '按住刺客舱，拖出最后一击的' + (H.act === 'BURN' ? '点火方向' : H.act === 'VENT' ? '反冲方向' : '子弹头方向'), col, { bold: true, fg: col });
 }
 
+/* ---------- 守方布阵：扇区、禁区、拖拽手柄 ---------- */
+function drawArch(ts) {
+  const sp = G.duel.spec, R = V.sc, DU = OD.DUEL, arc = function (r, a0, a1) { ctx.beginPath(); ctx.arc(V.cx, V.cy, r, -a1 * D2R, -a0 * D2R); ctx.stroke(); };
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = 'rgba(255,224,74,0.20)'; ctx.lineWidth = 9; arc(1.34 * R, DU.DOME_LO, DU.DOME_HI);                     // 穹顶只能在这段夜半球滑动
+  ctx.strokeStyle = 'rgba(255,90,90,0.35)'; ctx.lineWidth = 3; ctx.setLineDash([4, 5]); arc(1.24 * R, sp.domes[0] - DU.TOWER_DOME, sp.domes[2] + DU.TOWER_DOME); ctx.setLineDash([]);   // 明塔禁区
+  ctx.lineCap = 'butt'; G.hit.arch = [];
+  for (const n of G.real0.grid.nodes) {
+    const x = wx(n.x), y = wy(n.y), on = drag && drag.type === 'arch' && drag.id === n.id;
+    if (n.type === 'cloaked') { ctx.strokeStyle = 'rgba(255,224,74,0.45)'; ctx.lineWidth = 1; ctx.setLineDash([3, 5]); ctx.beginPath(); ctx.arc(x, y, n.cloakRadius * R, 0, TAU); ctx.stroke(); ctx.setLineDash([]); }
+    ctx.strokeStyle = on ? COL.hi : n.type === 'cloaked' ? COL.warn : COL.grid; ctx.globalAlpha = on ? 1 : 0.55 + 0.25 * blink(ts * 0.4); ctx.lineWidth = on ? 2 : 1.2;
+    ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.arc(x, y, 14, 0, TAU); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1;
+    G.hit.arch.push({ id: n.id, x: x, y: y });
+  }
+  if (drag && drag.type === 'arch' && drag.clamp) {                 // 被挡住的那一下：原始落点画个红叉
+    const a = drag.rawDeg * D2R, x = wx(Math.cos(a)), y = wy(Math.sin(a));
+    ctx.strokeStyle = COL.det; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x - 5, y - 5); ctx.lineTo(x + 5, y + 5); ctx.moveTo(x + 5, y - 5); ctx.lineTo(x - 5, y + 5); ctx.stroke();
+  }
+}
+
 /* ---------- 悬停读数与特效 ---------- */
 function drawTip() {
   if (!hover || !hover.tr || G.phase === 'EXEC') return;
@@ -1979,6 +2211,7 @@ function draw(ts) {
   drawSpace(); drawPlanet(s, T, ts); drawTracks(T, ts); drawRings(s, T, ts); drawBeams(s, T); drawNodes(s, T, ts);
   if (G.phase === 'PLAN') { drawHandles(ts); drawAim(ts); }
   if (G.phase === 'HUNT') { drawAim(ts); drawHunt(ts); }
+  if (G.phase === 'ARCH') drawArch(ts);
   drawBodies(T); drawDeaths(T); drawTip();
   ctx.restore();
   drawFx(T, ts);
@@ -1991,7 +2224,10 @@ function tlT(x) { return clamp(Math.round((x - 46) / (V.tw - 58) * C.MAX_TICKS),
 function drawTimeline() {
   const c = tctx, w = V.tw, h = V.th, pods = lv().pods, T = viewTick(), fut = G.phase === 'PLAN';
   c.setTransform(V.dpr, 0, 0, V.dpr, 0, 0); c.clearRect(0, 0, w, h); c.textBaseline = 'middle'; c.lineWidth = 1;
-  G.hit.delay = {}; G.tlBottom = 0;
+  G.hit.delay = {}; G.tlBottom = 0; G.tlBeads = [];
+  if (G.phase === 'ARCH' || G.phase === 'CURTAIN') {     // 布阵与交接没有时间轴
+    c.font = '11px ' + FONT; c.fillStyle = COL.dim; c.textAlign = 'center'; c.fillText(G.phase === 'ARCH' ? '布阵阶段：拖动圆环上的建筑，布好后点「布阵完毕」' : '黑幕交接中', w / 2, h / 2); return;
+  }
   c.font = '10px ' + FONT; c.textAlign = 'left';
   const resv = [];                            // 游标读数、地平线标签占住的横向区间：刻度文字让位，不留半个字
   if (!fut || G.peek >= 0 || G.view > 0) { const vw = c.measureText(tsec(Math.floor(T))).width + 8, x0 = clamp(Math.round(tlX(T)) + 0.5 - vw / 2, 0, w - vw); resv.push([x0, x0 + vw]); }
@@ -2018,8 +2254,12 @@ function drawTimeline() {
       }
       c.globalAlpha = 1;
     }
-    for (const k of G.plan.keyframes) if (k.podId === id) {
-      c.fillStyle = ACT[k.action].col; c.strokeStyle = '#04090f'; c.lineWidth = 1.5; c.beginPath(); c.arc(tlX(k.tick), yc, 4.5, 0, TAU); c.fill(); c.stroke();
+    let prevX = -1e9;                          // 时刻相近的珠向右错开，至少隔 10px；真实时刻留一道细刻线
+    for (const k of G.plan.keyframes.filter(function (q) { return q.podId === id; }).sort(function (a, b) { return a.tick - b.tick || a.id - b.id; })) {
+      const tx = tlX(k.tick), x = Math.max(tx, prevX + 10); prevX = x;
+      if (x !== tx) { c.strokeStyle = ACT[k.action].col; c.lineWidth = 1; c.beginPath(); c.moveTo(tx + 0.5, y); c.lineTo(tx + 0.5, y + rowH); c.stroke(); }
+      c.fillStyle = ACT[k.action].col; c.strokeStyle = '#04090f'; c.lineWidth = 1.5; c.beginPath(); c.arc(x, yc, 4.5, 0, TAU); c.fill(); c.stroke();
+      G.tlBeads.push({ x: x, y: yc, s: ACT[k.action].ch });
     }
     for (const d of G.deaths) if (d.id === id && (fut || d.tick <= T)) {
       const x = tlX(d.tick); c.strokeStyle = d.hit || d.part ? COL.emp : COL.det; c.lineWidth = 2;
@@ -2183,7 +2423,8 @@ function applyDrag(m) {
     for (const p of d.ref) { const dx = wx(p.x) - m.x, dy = wy(p.y) - m.y, d2 = dx * dx + dy * dy; if (d2 < bd) { bd = d2; best = p; } }
     if (best) d.k.tick = best.t;
   } else if (d.type === 'kfDir') {
-    const p = kfPos(d.k), ang = Math.atan2(-(m.y - wy(p.y)), m.x - wx(p.x)), rel = OD.wrapPi(ang - Math.atan2(p.vy, p.vx));
+    const p = kfPos(d.k), bp = G.beadPos && G.beadPos[d.k.id], ox = bp ? bp.x : wx(p.x), oy = bp ? bp.y : wy(p.y);     // 方向以盘面上那颗珠为圆心
+    const ang = Math.atan2(-(m.y - oy), m.x - ox), rel = OD.wrapPi(ang - Math.atan2(p.vy, p.vx));
     d.snap = null;
     if (d.k.action === 'SPLIT') {                 // 分导珠 1° 一档；子体是 EMP 时落点磁吸
       d.k.arg = Math.round(rel / D2R) * D2R; d.raw = d.k.arg;
@@ -2197,7 +2438,8 @@ function applyDrag(m) {
 }
 function updateHover(m) {
   hover = null; let cur = 'default';
-  if (G.phase === 'EXEC') { cv.style.cursor = cur; return; }
+  if (G.phase === 'EXEC' || G.phase === 'CURTAIN') { cv.style.cursor = cur; return; }
+  if (G.phase === 'ARCH') { for (const h of G.hit.arch || []) if (near(m.x, m.y, h.x, h.y, 17)) cur = 'grab'; cv.style.cursor = cur; return; }
   if (G.phase === 'HUNT' && G.hit.hunt) {
     const g = G.hit.hunt;
     if (near(m.x, m.y, g.x, g.y, 16) || (g.hx !== null && near(m.x, m.y, g.hx, g.hy, 11))) { cv.style.cursor = 'grab'; return; }
@@ -2227,6 +2469,12 @@ cv.addEventListener('pointerdown', function (e) {
   if (e.button !== 0) return;
   const m = evPos(e, cv); closeMenu();
   if (G.phase === 'HARVEST') { for (const n of G.hit.nodes) if (near(m.x, m.y, n.x, n.y, 22)) { harvestPick(n.id); return; } return; }
+  if (G.phase === 'ARCH') {                    // 布阵：按住建筑拖动；不拖直接松手 = 点击（穹顶换牌 / 明塔换供电）
+    e.preventDefault(); hover = null; let best = null, bd = 17 * 17;
+    for (const h of G.hit.arch || []) { const d2 = (h.x - m.x) * (h.x - m.x) + (h.y - m.y) * (h.y - m.y); if (d2 < bd) { bd = d2; best = h; } }
+    if (best) drag = { type: 'arch', id: best.id, x: m.x, y: m.y, moved: false, clamp: '' };
+    return;
+  }
   if (G.phase === 'HUNT') {
     const g = G.hit.hunt; e.preventDefault(); hover = null;
     if (g && (near(m.x, m.y, g.x, g.y, 16) || (g.hx !== null && near(m.x, m.y, g.hx, g.hy, 11)))) drag = { type: 'hunt', snap: null };
@@ -2259,6 +2507,7 @@ window.addEventListener('pointerup', function () {
   const d = drag; drag = null; chromeKey = '';
   if (d.type === 'click' && !d.moved) openMenu(d.pk, d.x, d.y);
   if (d.type === 'hunt') renderBrief();                          // 最后一击切换条上的 ✓
+  if (d.type === 'arch' && !d.moved && G.phase === 'ARCH') archClick(d.id);
 });
 cv.addEventListener('pointerleave', function () { if (!drag) hover = null; });
 tlc.addEventListener('pointerdown', function (e) {
@@ -2268,17 +2517,38 @@ tlc.addEventListener('pointerdown', function (e) {
   if (G.phase === 'PLAN' || G.phase === 'DEBRIEF') { tlDrag = { type: 'scrub' }; G.view = clamp(tlT(m.x), 0, G.tl.length - 1); }
 });
 function mainButton() {
-  if (G.phase === 'PLAN') launch();
+  if (G.phase === 'ARCH') archDone();
+  else if (G.phase === 'CURTAIN') duelReveal();
+  else if (G.phase === 'DEBRIEF' && G.duel) { if (G.duel.half === 1) duelHalf2(); else duelStart(); }
+  else if (G.phase === 'PLAN') launch();
   else if (G.phase === 'HUNT') strike();
   else if (G.phase === 'EXEC') { G.exec.speed = G.exec.speed > 1 ? 1 : 4; chromeKey = ''; }
   else if (G.phase === 'HARVEST') finishHarvest();
   else newGame();
 }
 $('bGo').addEventListener('click', mainButton);
-$('bDemo').addEventListener('click', function () { newGame(clonePlan(lv().demo)); launch(); });
-$('bReset').addEventListener('click', function () { newGame(clonePlan(lv().start)); });
-$('tabs').addEventListener('click', function (e) { const b = e.target.closest('button'); if (b) { G.level = +b.dataset.lv; G.alert = false; renderBrief(); newGame(); } });
-$('brief').addEventListener('click', function (e) {          // 战前挂载栏（只在规划态可换）与猎杀定格的最后一击切换
+$('bDemo').addEventListener('click', function () { if (G.duel) return; newGame(clonePlan(lv().demo)); launch(); });
+$('bReset').addEventListener('click', function () {
+  if (G.phase === 'ARCH') { G.duel.spec = duelDefault(); archRefresh(); return; }
+  if (G.phase === 'CURTAIN') return;
+  newGame(clonePlan(lv().start));
+});
+$('tabs').addEventListener('click', function (e) {
+  const b = e.target.closest('button'); if (!b) return;
+  if (G.duel) { G.duel = null; G.mount = {}; }                  // 离开对决：回到单人战役，对决的挂载与计划不带过来
+  G.notice = null; G.level = +b.dataset.lv; G.alert = false; renderBrief(); newGame();
+});
+$('bDuel').addEventListener('click', duelStart);
+$('curtain').addEventListener('click', function (e) { if (e.target.closest('#cReveal')) duelReveal(); });
+$('brief').addEventListener('change', function (e) { if (e.target.id === 'arAlert' && G.phase === 'ARCH') { G.duel.spec.alert = e.target.checked ? 1 : 0; archRefresh(); } });
+$('brief').addEventListener('click', function (e) {          // 战前挂载栏（只在规划态可换）与猎杀定格的最后一击切换；对决布阵的编制 / 底牌 / 供电线
+  if (G.phase === 'ARCH') {
+    const n = e.target.closest('#arN button[data-n]'); if (n) { if (!n.disabled) archSetN(+n.dataset.n); return; }
+    const k = e.target.closest('[data-dome] button[data-k]'); if (k) { archSetKind(+k.parentNode.dataset.dome, k.dataset.k); return; }
+    const t = e.target.closest('[data-tower] button[data-p]'); if (t) { if (!t.disabled) archSetParent(+t.parentNode.dataset.tower, +t.dataset.p); return; }
+    if (e.target.closest('#arCopy')) duelCopy('arLink');
+    return;
+  }
   const h = e.target.closest('button[data-act]');
   if (h && G.phase === 'HUNT') {                                 // 再点一次已定下的那一项 = 撤掉它
     const H = G.hunt, a = h.dataset.act;
@@ -2291,6 +2561,9 @@ $('brief').addEventListener('click', function (e) {          // 战前挂载栏�
 $('scn').addEventListener('click', function (e) { const b = e.target.closest('button'); if (b) { G.scenario = b.dataset.sc; newGame(); } });
 $('side').addEventListener('click', function (e) {
   if (e.target.closest('#hDone')) finishHarvest();
+  else if (e.target.closest('#dHalf2')) duelHalf2();
+  else if (e.target.closest('#dCopy')) duelCopy('dLink');
+  else if (e.target.closest('#dAgain')) duelStart();
   else if (e.target.closest('#dRetry')) newGame();
   else if (e.target.closest('#dNext')) { G.level = Math.min(LEVELS.length, G.level + 1); newGame(); }
   else if (e.target.closest('#dAlert')) { G.alert = true; G.plan = G.plans[G.level]; setMount('prism', 2); newGame(); }     // 棱镜默认挂刺客舱（挂诱饵会在电缆烧亮前先烧瘫塔），换一副高警戒的随机牌
@@ -2325,6 +2598,10 @@ function pump(ts) {
     G.peek = -1;
     if (drag && drag.fresh) { drag.fresh = false; applyDrag(drag.m); }
     if (dirty) { dirty = false; recompute(); }
+  } else if (G.phase === 'ARCH') {
+    G.peek = -1;
+    if (drag && drag.fresh && drag.type === 'arch') { drag.fresh = false; archDrag(drag, drag.m); }
+    if (dirty) { dirty = false; archRefresh(); }
   } else { G.peek = -1; if (G.phase === 'EXEC') stepExec(dt, ts); }
   if (G.fx.bannerUntil && ts > G.fx.bannerUntil) { $('banner').classList.add('hidden'); G.fx.bannerUntil = 0; }
   draw(ts); drawTimeline(); refreshChrome();
@@ -2338,6 +2615,10 @@ function layoutIssues() {                   // 文字出界 / 互相重叠 / DOM
   for (let i = 0; i < R.length; i++) for (let j = i + 1; j < R.length; j++) if (hits(R[i], R[j], -1)) out.push('重叠:' + R[i].s + ' × ' + R[j].s);
   for (const r of R) { for (const q of G.obst || []) if (hits(r, q, -1)) out.push('文字压住' + q.s + ':' + r.s); if (r.orphan) out.push('孤字换行:' + r.s); }
   if (G.tlBottom > V.th + 0.5) out.push('时间轴被截断:' + G.tlBottom + ' > ' + V.th);
+  const B = G.phase === 'PLAN' && G.hit ? G.hit.kfs : [];        // 珠与珠：盘面上两颗珠（半径 10）不得相互压住；时间轴上（半径 4.5）同一行不得相互压住
+  for (let i = 0; i < B.length; i++) for (let j = i + 1; j < B.length; j++) if (near(B[i].x, B[i].y, B[j].x, B[j].y, 20)) out.push('动作珠重叠:' + ACT[B[i].k.action].ch + ' × ' + ACT[B[j].k.action].ch);
+  const TB = G.tlBeads || [];
+  for (let i = 0; i < TB.length; i++) for (let j = i + 1; j < TB.length; j++) if (TB[i].y === TB[j].y && Math.abs(TB[i].x - TB[j].x) < 9) out.push('时间轴动作珠重叠:' + TB[i].s + ' × ' + TB[j].s);
   const hd = document.querySelector('header'); if (hd.scrollWidth > hd.clientWidth + 1) out.push('顶栏溢出');
   for (const id of ['hint', 'bGo', 'bDemo', 'bReset']) { const el = $(id); if (el.scrollWidth > el.clientWidth + 1) out.push('截断:' + id + ' ' + el.textContent); }
   for (const id of ['brief', 'side']) {
@@ -2651,6 +2932,132 @@ async function selftest() {
     ok = await until(function () { return G.phase === 'HARVEST'; }, 15000);
     T('第 5 关挂分导：一镜到底斩首断网', ok && G.exec.phases.join('>') === 'EXEC>HUNT>EXEC>HARVEST', G.exec.phases.join('>'));
     G.mount = {};
+
+    /* —— Part A 修复：子弹头大偏差磁吸 / 相近动作珠错开 / 进度持久化 —— */
+    G.forceDeck = 'TSV'; tab(4); G.mount = { 2: 'mirv' };
+    newGame({ seq: 2, launches: { 1: { deg: 60, speed: 0.3, aim: 0, tick: 300 }, 2: { deg: 0, speed: 0.45, aim: 0, tick: 0 } }, keyframes: [{ id: 1, podId: 2, tick: 30, action: 'SPLIT', arg: -150 * D2R }] }); step();
+    const kM = G.plan.keyframes[0], rM = G.hit.kfs.filter(function (z) { return z.k === kM; })[0], pM = kfPos(kM), hM = Math.atan2(pM.vy, pM.vx), L3a = G.known0.grid.nodes[5].angle;
+    const tgtM = { x: rM.x + Math.cos(hM - 174 * D2R) * 80, y: rM.y - Math.sin(hM - 174 * D2R) * 80 };
+    pe('pointerdown', cv, rM.hx, rM.hy); pe('pointermove', window, tgtM.x, tgtM.y); step();
+    const rawM = drag ? drag.raw : 0, snapM = drag ? drag.snap : null, keepM = kM.arg; kM.arg = rawM; const aRawM = kidLanding(2); kM.arg = keepM; const aSnapM = kidLanding(2);
+    pe('pointerup', window, tgtM.x, tgtM.y); step();
+    const offRaw = Math.abs(OD.wrapPi(aRawM - L3a)) / D2R, offSnap = Math.abs(OD.wrapPi(aSnapM - L3a)) / D2R;
+    T('子弹头大偏差磁吸：原始落点偏 L3 ' + offRaw.toFixed(1) + '°（10°～15°，本来打不中）→ 吸进 EMP_ARC 7° 以内命中', offRaw >= 10 && offRaw <= 15 && offSnap < C.EMP_ARC / D2R && snapM === 5 && G.aim['2k0'] && G.aim['2k0'].victims.indexOf(5) >= 0 && G.snapOut > 15 * D2R,
+      '第 4 关 snapOut ' + (G.snapOut / D2R).toFixed(1) + '° · 原始 ' + (rawM / D2R).toFixed(0) + '° 偏 ' + offRaw.toFixed(1) + '° → ' + (kM.arg / D2R).toFixed(0) + '° 偏 ' + offSnap.toFixed(1) + '°');
+    lay('第 4 关子弹头大偏差磁吸');
+    G.forceDeck = 'TSV'; tab(5); G.mount = { 1: 'mirv' };
+    newGame({ seq: 4, launches: { 1: { deg: 90, speed: 0.3, aim: 0, tick: 0 }, 2: { deg: 170, speed: 0.45, aim: 0, tick: 60 } }, keyframes: [{ id: 1, podId: 1, tick: 30, action: 'FLARE', arg: 0 }, { id: 2, podId: 2, tick: 80, action: 'SILENT', arg: 0 }, { id: 3, podId: 1, tick: 40, action: 'SPLIT', arg: -90 * D2R }] }); step();
+    const bF = G.hit.kfs.filter(function (z) { return z.k.id === 1; })[0], bS = G.hit.kfs.filter(function (z) { return z.k.id === 3; })[0], pF = G.beadPos[1], pS2 = G.beadPos[3];
+    const rawGap = Math.hypot(pF.tx - pS2.tx, pF.ty - pS2.ty), drawGap = Math.hypot(bF.x - bS.x, bF.y - bS.y), tbs = G.tlBeads.filter(function (z) { return z.s === '闪' || z.s === '分'; });
+    T('相近动作珠错开：「闪」「分」相隔 10 tick，真实位置只差 ' + rawGap.toFixed(0) + 'px，盘面上错开到 ' + drawGap.toFixed(0) + 'px（引线连回生效点），时间轴上也错开', rawGap < 20 && drawGap >= 20 && (pS2.x !== pS2.tx || pS2.y !== pS2.ty) && tbs.length === 2 && Math.abs(tbs[0].x - tbs[1].x) >= 9,
+      '时间轴间距 ' + (tbs.length === 2 ? Math.abs(tbs[0].x - tbs[1].x).toFixed(1) : '?') + 'px');
+    lay('第 5 关闪分错开');
+    G.hit.kfs.push({ k: bF.k, x: bF.x + 3, y: bF.y, hx: null, hy: null });
+    T('版面自检能抓到珠与珠重叠（人为塞一颗叠珠）', layoutIssues().some(function (x) { return /动作珠重叠/.test(x); }), layoutIssues().filter(function (x) { return /动作珠/.test(x); })[0]);
+    step(); G.mount = {};
+    const mem = {}, fake = { getItem: function (k) { return k in mem ? mem[k] : null; }, setItem: function (k, v) { mem[k] = String(v); } }, bad = { getItem: function () { throw new Error('denied'); }, setItem: function () { throw new Error('quota'); } };
+    const keepC = JSON.parse(JSON.stringify(G.career));
+    G.career = { funds: 420, plugins: 2, prism: true, mirv: true, vaulted: { 4: true, 5: true } }; const saved = careerSave(fake);
+    G.career = { funds: 0, plugins: 0, prism: false, mirv: false, vaulted: {} }; const loaded = careerLoad(fake);
+    T('插件解锁持久化：存进 localStorage 再读回，棱镜 / 分导 / 已撬金库原样恢复', saved && loaded && G.career.prism && G.career.mirv && G.career.vaulted[5] && G.career.funds === 420, mem['orbital-deception.career.v1']);
+    mem['orbital-deception.career.v1'] = '{"prism":false,"mirv":true,"vaulted":{"9":true,"5":"x"},"funds":"lots"}'; careerLoad(fake);
+    T('读档只信合法字段：没有棱镜就不可能有分导、陌生关卡号与非数字军费被丢弃', !G.career.mirv && !G.career.prism && Object.keys(G.career.vaulted).length === 0 && G.career.funds === 0, JSON.stringify(G.career));
+    G.career = keepC;
+    let threw = false; try { careerSave(bad); careerLoad(bad); } catch (e) { threw = true; }
+    T('存储被禁用或写满时 try/catch 兜底，不抛错；?selftest 下根本不读写真实 localStorage', !threw && careerSave(bad) === false && careerLoad(bad) === false && careerStore() === null && (function () { try { return window.localStorage.getItem('orbital-deception.career.v1') === null; } catch (e) { return true; } })(), '');
+
+    /* —— ⚔️ 双人对决：设局拖拽限位 → 底牌暗扣 → 无环串联切换 → 战书 → 黑幕交接 → 上半场破壁 → 下半场互换 → 皇冠 —— */
+    const careerBefore = JSON.stringify(G.career);
+    $('bDuel').click(); step();
+    T('⚔️ 双人对决入口：进入上半场 P1 守方设局（默认 3 穹顶 + 4 明塔，两根两子）', G.phase === 'ARCH' && G.duel.half === 1 && $('bDuel').classList.contains('on') && OD.duelCheck(G.duel.spec) === '' && G.duel.spec.towers.length === 4 && /P1 守方设局/.test($('brief').textContent) && $('bGo').textContent.indexOf('布阵完毕') >= 0, JSON.stringify(G.duel.spec));
+    T('守方看得见自己扣的底牌：盘面标出主变电站 / 伏击炮 / 金库，明塔标出根塔 / 子塔', /主变电站/.test(texts()) && /伏击炮/.test(texts()) && /金库/.test(texts()) && /根塔 · 直连核心/.test(texts()) && /子塔 · 挂 L1/.test(texts()), '');
+    lay('对决守方设局');
+    const archAt = function (id) { return G.hit.arch.filter(function (h) { return h.id === id; })[0]; }, surf = function (deg) { return { x: wx(Math.cos(deg * D2R)), y: wy(Math.sin(deg * D2R)) }; };
+    const dragArch = function (id, deg) { const h = archAt(id), q2 = surf(deg); pe('pointerdown', cv, h.x, h.y); pe('pointermove', window, q2.x, q2.y); step(); const st = { clamp: drag ? drag.clamp : '', hint: $('hint').textContent }; pe('pointerup', window, q2.x, q2.y); step(); return st; };
+    let st = dragArch(0, 95);
+    T('拖拽限位：穹顶 1 拖到 95° 被挡在夜半球扇区边缘 110°，提示「已限位」', G.duel.spec.domes[0] === 110 && /110°–250°/.test(st.clamp) && /已限位/.test(st.hint), 'dome0=' + G.duel.spec.domes[0] + ' · ' + st.hint);
+    st = dragArch(0, 170);
+    T('拖拽限位：穹顶 1 硬挤向穹顶 2（180°）被推回 ≥ 35°', G.duel.spec.domes[0] === 145 && /35°/.test(st.clamp), 'dome0=' + G.duel.spec.domes[0]);
+    st = dragArch(3, 180);
+    T('拖拽限位：明塔 L1 拖进穹顶腹地（180°）被推到外围、离穹顶 ≥ 35°', OD.duelCheck(G.duel.spec) === '' && OD.degGap(G.duel.spec.towers[0], 145) >= 35 && OD.degGap(G.duel.spec.towers[0], 215) >= 35 && !!st.clamp, 'L1=' + G.duel.spec.towers[0] + '° · ' + st.clamp);
+    st = dragArch(3, 285);
+    T('拖拽限位：明塔 L1 叠到 L2 身上（285°）被推开 ≥ 45°（叠塔死局从源头封死）', OD.degGap(G.duel.spec.towers[0], G.duel.spec.towers[1]) >= 45 && OD.duelCheck(G.duel.spec) === '', 'L1=' + G.duel.spec.towers[0] + '° L2=' + G.duel.spec.towers[1] + '°');
+    dragArch(3, 75); dragArch(3, 75);
+    T('拖回原位：L1 回到 75°，布阵仍合法', G.duel.spec.towers[0] === 75 && OD.duelCheck(G.duel.spec) === '', '');
+    const towerBtn = function (i, q2) { return $('brief').querySelector('[data-tower="' + i + '"] [data-p="' + q2 + '"]'); };
+    T('无环串联：L4 不能挂 L3（子塔不得挂子塔）；L1 已带着子塔 L3，不能再去挂 L2；L2 也不能挂 L1（只剩 1 座根塔）', towerBtn(3, 2).disabled && towerBtn(0, 1).disabled && towerBtn(1, 0).disabled && !towerBtn(3, 0).disabled, '');
+    towerBtn(3, 0).click(); step();
+    T('切换供电：L4 改挂 L1（两座子塔共用一座根塔），守方盘面的标注随之更新', G.duel.spec.parent.join() === '-1,-1,0,0' && /子塔 · 挂 L1/.test(texts()) && OD.duelCheck(G.duel.spec) === '', G.duel.spec.parent.join());
+    const h5 = archAt(5); pe('pointerdown', cv, h5.x, h5.y); pe('pointerup', window, h5.x, h5.y); step();
+    T('直接点盘面上的明塔 L3：在合法供电方式里轮换到下一种（挂 L1 → 挂 L2），挂子塔的选项自动跳过', G.duel.spec.parent[2] === 1 && OD.duelCheck(G.duel.spec) === '', G.duel.spec.parent.join());
+    pe('pointerdown', cv, h5.x, h5.y); pe('pointerup', window, h5.x, h5.y); step();
+    T('再点一次 L3：轮换回根塔（直连核心）', G.duel.spec.parent[2] === -1 && OD.duelCheck(G.duel.spec) === '', G.duel.spec.parent.join());
+    $('arN').querySelector('[data-n="3"]').click(); step();
+    T('一键切 3 塔编制：L4 撤下，供电线自动保持无环、至少 2 根', G.duel.spec.towers.length === 3 && OD.duelCheck(G.duel.spec) === '' && G.real0.grid.nodes.length === 6, JSON.stringify(G.duel.spec));
+    $('arN').querySelector('[data-n="4"]').click(); step();
+    T('再切回 4 塔：自动补在合法角里离其它明塔最远的位置', G.duel.spec.towers.length === 4 && OD.duelCheck(G.duel.spec) === '', 'L4=' + G.duel.spec.towers[3] + '°');
+    const al = $('arAlert'); al.checked = true; al.dispatchEvent(new Event('change', { bubbles: true })); step();
+    T('勾选液氮快冷 = 现成的高警戒散热（明塔散热翻倍、过热 2 秒恢复）', G.duel.spec.alert === 1 && G.real0.grid.nodes.slice(3).every(function (n) { return n.laser.cool === C.ALERT_COOL && n.laser.ohTicks === C.ALERT_OVERHEAT_TICKS; }), '');
+    $('arAlert').checked = false; $('arAlert').dispatchEvent(new Event('change', { bubbles: true })); step();
+    $('brief').querySelector('[data-dome="0"] [data-k="V"]').click(); step();
+    T('底牌暗扣：给穹顶 1 扣金库，原来的金库穹顶自动换成穹顶 1 的旧牌（始终是 6 副合法排列之一）', G.duel.spec.deck === 'VTS' && OD.DECKS.indexOf(G.duel.spec.deck) >= 0, G.duel.spec.deck);
+    const h0 = archAt(0); pe('pointerdown', cv, h0.x, h0.y); pe('pointerup', window, h0.x, h0.y); step();
+    T('点盘面上的穹顶也能轮换底牌（金库 → 主变电站，原主变电站穹顶接过金库）', G.duel.spec.deck === 'STV', G.duel.spec.deck);
+    G.duel.spec = duelDefault(); archRefresh(); step();
+    $('arCopy').click(); step();
+    const link1 = $('arLink').value, code1 = (/#duel=(.+)$/.exec(link1) || [])[1], dec1 = OD.duelDecode(code1);
+    T('🔗 复制战书：生成 #duel= 短链接，解码后与布阵逐项相同，链接里读不出底牌字母', !!code1 && code1.length <= 24 && dec1.ok && JSON.stringify(dec1.spec) === JSON.stringify(G.duel.spec) && !/STV/.test(link1), link1.slice(-30));
+    lay('对决设局复制战书');
+    $('bGo').click(); step();
+    T('🔒 黑幕交接：盘面整屏遮住，提示交给 P2；预演用的已知世界抹掉了三张底牌', G.phase === 'CURTAIN' && !$('curtain').classList.contains('hidden') && /交给 P2/.test($('curtain').textContent) && G.tl[0].grid.nodes.slice(0, 3).every(function (n) { return n.content === null; }) && !/主变电站|金库|伏击炮/.test($('brief').textContent), '');
+    lay('对决黑幕交接');
+    $('cReveal').click(); step();
+    T('揭幕：P2 进入攻方破壁，maskWorld 下三座都是未知穹顶；军械库全开放（棱镜 + 分导）', G.phase === 'PLAN' && G.secret === 'STV' && domes() === 3 && G.coreId === -1 && !!$('lo-prism') && !!$('lo-mirv') && /P2 破壁/.test($('brief').textContent), '');
+    lay('对决攻方规划态');
+    const DPLAN = { launches: { 1: { deg: 90, speed: 0.3, aim: 0, tick: 0 }, 2: { deg: 170, speed: 0.45, aim: 0, tick: 40 } }, keyframes: [{ id: 1, podId: 1, tick: 30, action: 'FLARE', arg: 0 }, { id: 2, podId: 2, tick: 60, action: 'SILENT', arg: 0 }] };
+    const duelRun = async function (act, deg, vault) {
+      newGame(clonePlan(DPLAN)); step(); $('bGo').click(); step(); G.exec.speed = 8;
+      let ok2 = await until(function () { return G.phase === 'HUNT'; }, 15000); if (!ok2) return 'no hunt';
+      if (act !== G.hunt.act) $('huntSeg').querySelector('[data-act="' + act + '"]').click();
+      setHuntArg(deg * D2R); dirty = true; step(); renderBrief();
+      $('bGo').click(); step(); G.exec.speed = 8;
+      ok2 = await until(function () { return G.phase === 'HARVEST'; }, 15000); if (!ok2) return 'no harvest ' + G.phase;
+      const w = G.real[G.real.length - 1], ci = OD.coreOf(w.grid.nodes).id, vi = w.grid.nodes.findIndex(function (n) { return n.content && n.content.type === 'vault'; });
+      harvestPick(ci); if (vault) { harvestPick(vi); harvestPick(vi); } step();
+      $('hDone').click(); step(); return G.phase;
+    };
+    let rr = await duelRun('VENT', -102, true);
+    T('上半场 P2 破壁：猎杀定格侧抛 → 斩首 → 1 发核心 + 撬开金库', rr === 'DEBRIEF' && G.duel.res[1] && G.duel.res[1].grid && G.duel.res[1].vault && G.exec.phases.join('>') === 'EXEC>HUNT>EXEC>HARVEST', rr + ' ' + JSON.stringify(G.duel.res[1]));
+    T('对决揭底结算：翻开三张底牌（标明金库被撬走），上半场得分入表，单人战役的军费与解锁一分不动', /识破空城计 · 满贯夺库/.test($('duelHead').textContent) && /金库 · 被撬走/.test($('duelTruth').textContent) && /主变电站 · 被斩首/.test($('duelTruth').textContent) && /伏击炮/.test($('duelTruth').textContent) &&
+      $('duelBoard').textContent.indexOf(G.duel.res[1].score + ' 分') >= 0 && !$('duelCrown') && !!$('dHalf2') && !!$('dCopy') && !!$('dAgain') && JSON.stringify(G.career) === careerBefore && domes() === 0, $('duelHead').textContent);
+    lay('对决上半场揭底');
+    $('dCopy').click(); step();
+    T('结算面板「复制此局战书」：链接就是本局布阵', OD.duelDecode((/#duel=(.+)$/.exec($('dLink').value) || [])[1]).ok && OD.duelDecode(/#duel=(.+)$/.exec($('dLink').value)[1]).spec.deck === 'STV', '');
+    $('dHalf2').click(); step();
+    T('🔄 进入下半场：互换攻守，P2 设局，布阵重置为默认', G.phase === 'ARCH' && G.duel.half === 2 && /下半场 · P2 守方设局/.test($('brief').textContent) && !!G.duel.res[1], '');
+    $('brief').querySelector('[data-dome="0"] [data-k="T"]').click(); step();
+    T('下半场守方改扣 TSV（把伏击炮挪到最显眼的穹顶 1）', G.duel.spec.deck === 'TSV', G.duel.spec.deck);
+    $('bGo').click(); step(); T('下半场黑幕交接：提示交给 P1', G.phase === 'CURTAIN' && /交给 P1/.test($('curtain').textContent), '');
+    $('bGo').click(); step();
+    T('下半场 P1 破壁：计划另起一份（不带上半场的珠）', G.phase === 'PLAN' && G.secret === 'TSV' && /P1 破壁/.test($('brief').textContent) && G.plan !== G.plans.D1, '');
+    rr = await duelRun('BURN', -66, false);
+    const s1 = G.duel.res[1] && G.duel.res[1].score, s2 = G.duel.res[2] && G.duel.res[2].score;
+    T('下半场 P1 斩首但没碰金库：得分低于 P2 → 皇冠归 P2（金库筹码决定胜负）', rr === 'DEBRIEF' && G.duel.res[2].grid && !G.duel.res[2].vault && s1 > s2 && /👑 P2 胜出 · 领先 /.test($('duelCrown').textContent) && /金库 · 守住了/.test($('duelTruth').textContent) && !$('dHalf2'), s1 + ' vs ' + s2 + ' · ' + ($('duelCrown') ? $('duelCrown').textContent : ''));
+    lay('对决下半场揭底 · 皇冠');
+    $('dAgain').click(); step();
+    T('🔁 再战一轮：比分清零，回到上半场 P1 设局', G.phase === 'ARCH' && G.duel.half === 1 && !G.duel.res[1] && !G.duel.res[2], '');
+    window.location.hash = '#duel=' + code1; await until(function () { return G.duel && G.duel.fromCode; }, 3000); step();
+    T('打开 #duel= 战书：同一套护栏校验通过 → 直接进入攻方 maskWorld 破壁', G.phase === 'PLAN' && G.duel.fromCode && G.secret === 'STV' && domes() === 3 && /· 战书/.test($('brief').textContent), '');
+    lay('对决战书破壁');
+    const tampered = code1.slice(0, 8) + (code1[8] === '0' ? '1' : '0') + code1.slice(9);
+    window.location.hash = '#duel=' + tampered; await until(function () { return !G.duel; }, 3000); step();
+    T('篡改过的战书：校验不过，安全回退到单人战役并提示原因', !G.duel && G.phase === 'PLAN' && /战书无效/.test($('brief').textContent) && G.level >= 1, $('notice') ? $('notice').textContent : '');
+    lay('非法战书回退提示');
+    const forgedSp = { domes: [145, 180, 215], towers: [75, 75, 30, 330], parent: [-1, -1, 0, 1], deck: 'STV', alert: 0 };
+    window.location.hash = '#duel=' + OD.duelEncode(forgedSp); await until(function () { return G.notice && /叠塔/.test(G.notice); }, 3000); step();
+    T('重新签过名的叠塔战书：照样被同一个校验器拦下', !G.duel && /明塔扎堆/.test($('brief').textContent), $('notice') ? $('notice').textContent : '');
+    history.replaceState(null, '', window.location.pathname + window.location.search); G.notice = null;
+    T('对决全程不碰单人战役进度', JSON.stringify(G.career) === careerBefore, '');
     G.forceDeck = null; tab(3);
     const bs = $('bReset'); bs.focus(); bs.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
     T('鼠标点过的按钮不留焦点', document.activeElement !== bs, '');
@@ -2662,11 +3069,22 @@ async function selftest() {
 }
 
 /* ---------- 启动 ---------- */
-buildChrome(); resize(); newGame();
+/** #duel=… 战书：合法 → 直接进入攻方破壁；非法 → 安全回退到单人战役并提示 */
+function loadHash() {
+  const m = /^#duel=(.*)$/.exec(window.location.hash || '');
+  if (!m) return false;
+  G.notice = null; closeMenu();
+  let code = m[1]; try { code = decodeURIComponent(code); } catch (e) { /* 原样交给校验器 */ }
+  duelFromCode(code); newGame(); return true;
+}
+buildChrome(); resize();
+(function () { const st = careerStore(); if (st) careerLoad(st); })();
+if (!loadHash()) newGame();
+window.addEventListener('hashchange', loadHash);
 window.addEventListener('resize', resize);
 if (window.ResizeObserver) new ResizeObserver(resize).observe(stage);
 requestAnimationFrame(frame);
-if (/[?&](selftest|debug)/.test(window.location.search)) window.ODUI = { G: G, V: V, pump: pump, newGame: newGame, clonePlan: clonePlan, layoutIssues: layoutIssues, wx: wx, wy: wy, tlX: tlX, huntHeading: huntHeading };   // 只给自动化截图用
+if (/[?&](selftest|debug)/.test(window.location.search)) window.ODUI = { G: G, V: V, pump: pump, newGame: newGame, clonePlan: clonePlan, layoutIssues: layoutIssues, wx: wx, wy: wy, tlX: tlX, huntHeading: huntHeading, setHuntArg: setHuntArg, archRefresh: archRefresh, duelStart: duelStart };   // 只给自动化截图用
 if (/[?&]selftest/.test(window.location.search)) setTimeout(selftest, 400);
 })();
 </script>
