@@ -56,6 +56,7 @@ button.go.hunt{border-color:#ffe04a;color:#fff6c8;background:#4a3a06;box-shadow:
 button.hot{border-color:#ff8a3c;color:#ffd9b0;background:#3a1a06;box-shadow:0 0 12px rgba(255,138,60,.35)}
 .card .seg{margin-top:4px}.card .seg button{padding:3px 9px;font-size:12px}
 .card .alert{color:#ffb070;border-left:2px solid #ff8a3c;padding-left:8px;margin:6px 0}
+.card .plugHint{color:#9fb3c8;font-size:12px;margin:4px 0 2px}
 </style>
 </head>
 <body>
@@ -1127,7 +1128,8 @@ function renderBrief() {
     $('brief').innerHTML = '<div class="no">第 ' + L.id + ' 关 · 高警戒盲盒</div><div class="hd">' + L.title + ' · ' + L.goal + '</div>' +
       '<div class="alert">敌军高警戒：明塔散热翻倍，过热后 2 秒就恢复</div><div class="goal">' + X.goal + '</div>' +
       (P ? '<div>💎 逆向棱镜 · 挂在哪枚母舱上</div><div class="seg" id="plugSeg">' + ['不挂', '挂诱饵舱', '挂刺客舱'].map(function (t, i) {
-        return '<button data-plug="' + i + '"' + (G.plug === i ? ' class="on"' : '') + '>' + t + '</button>'; }).join('') + '</div>' : '') +
+        return '<button data-plug="' + i + '"' + (G.plug === i ? ' class="on"' : '') + '>' + t + '</button>'; }).join('') + '</div>' +
+        '<div class="plugHint">棱镜：反烧炮塔加速过热（挂诱饵可能未烧亮电缆先烧瘫塔）</div>' : '') +
       '<ul><li>棱镜把激光沿光束反烧回去：照它的塔 2 秒就过热</li><li>但塔开火不满 2.5 秒，电缆就烧不亮，核心不会败露</li></ul>';
     return;
   }
@@ -2074,7 +2076,7 @@ $('side').addEventListener('click', function (e) {
   if (e.target.closest('#hDone')) finishHarvest();
   else if (e.target.closest('#dRetry')) newGame();
   else if (e.target.closest('#dNext')) { G.level = Math.min(LEVELS.length, G.level + 1); newGame(); }
-  else if (e.target.closest('#dAlert')) { G.alert = true; G.plug = 1; newGame(); }          // 挂上棱镜、换一副高警戒的随机牌
+  else if (e.target.closest('#dAlert')) { G.alert = true; G.plug = 2; newGame(); }          // 棱镜默认挂刺客舱（挂诱饵会在电缆烧亮前先烧瘫塔），换一副高警戒的随机牌
 });
 document.addEventListener('click', function (e) { const b = e.target.closest ? e.target.closest('button') : null; if (b && e.detail > 0) b.blur(); });   // 鼠标点过的按钮不留焦点，免得之后按键误触
 window.addEventListener('keydown', function (e) {
@@ -2335,7 +2337,8 @@ async function selftest() {
     T('结算：夺得 💎 逆向棱镜，出现「🔥 挂载棱镜 · 挑战高警戒盲盒」', G.phase === 'DEBRIEF' && G.result.pass && G.career.prism && /逆向棱镜/.test($('side').textContent) && !!$('dAlert'), 'grade=' + G.result.grade);
     lay('第 4 关结算');
     $('dAlert').click(); step();
-    T('高警戒盲盒：简报写明明塔散热翻倍、2 秒恢复；棱镜默认挂诱饵舱', G.alert && G.plug === 1 && /敌军高警戒：明塔散热翻倍，过热后 2 秒就恢复/.test($('brief').textContent) && !!$('plugSeg') && G.real0.grid.nodes.slice(3).every(function (n) { return n.laser.cool === C.ALERT_COOL && n.laser.ohTicks === C.ALERT_OVERHEAT_TICKS; }), '');
+    T('高警戒盲盒：简报写明明塔散热翻倍、2 秒恢复；棱镜默认挂刺客舱，挂载开关旁有无数字提示', G.alert && G.plug === 2 && /敌军高警戒：明塔散热翻倍，过热后 2 秒就恢复/.test($('brief').textContent) && /未烧亮电缆先烧瘫塔/.test($('brief').textContent) && !/\d/.test($('brief').querySelector('.plugHint').textContent) && !!$('plugSeg') && G.real0.grid.nodes.slice(3).every(function (n) { return n.laser.cool === C.ALERT_COOL && n.laser.ohTicks === C.ALERT_OVERHEAT_TICKS; }), '');
+    $('plugSeg').querySelector('[data-plug="1"]').click(); step();
     newGame(clonePlan(lv().demo)); step();
     const ohPre = []; for (const s of G.tl) for (const e of s.events) if (e.type === 'OVERHEAT') ohPre.push(e.tick);
     T('挂诱饵：预演里 L1 只烧 40 拍就过热，抽电不满 50，电缆烧不亮', G.exposeAt === -1 && ohPre[0] === 109 && /电缆烧不亮/.test($('hint').textContent) && /诱饵舱 · 挂棱镜/.test(texts()), 'overheat@' + ohPre.join(','));
