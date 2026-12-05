@@ -93,7 +93,7 @@ const path = require('path'), fs = require('fs');
   await fast(); await phase('HARVEST'); await shot('23-L4-断电搜刮');
   await page.mouse.click(...at(await node(1))); await page.mouse.click(...at(await node(2))); await shot('24-L4-撬开金库');
   await page.click('#bGo'); await phase('DEBRIEF'); await shot('25-L4-夺得逆向棱镜');
-  await page.click('#dAlert'); await load(4, 'demo'); await page.mouse.move(box.x + 640, box.y + 20); await shot('26-L4-高警戒简报-棱镜挂诱饵');
+  await page.click('#dAlert'); await load(4, 'demo'); await page.mouse.move(box.x + 640, box.y + 20); await shot('26-L4-高警戒简报-棱镜默认挂刺客');
   await page.click('#bGo'); await page.waitForFunction(() => ODUI.G.view > 100); await page.evaluate(() => { ODUI.G.exec.speed = 0.0001; }); await shot('27-L4-激光橙白反烧');
   await page.evaluate(() => { ODUI.G.exec.speed = 1; }); await page.waitForFunction(() => ODUI.G.view > 112); await page.evaluate(() => { ODUI.G.exec.speed = 0.0001; }); await shot('28-L4-棱镜烧瘫L1');
 
@@ -130,6 +130,45 @@ const path = require('path'), fs = require('fs');
   await page.mouse.move(...at(g5)); await page.mouse.down(); await page.mouse.move(...at({ x: g5.x + Math.cos(h2 + 150 * Math.PI / 180) * 70, y: g5.y - Math.sin(h2 + 150 * Math.PI / 180) * 70 }), { steps: 5 }); await page.mouse.up();
   const won = await page.evaluate(() => ODUI.G.preOutcome); if (won !== 'GRID') throw new Error('点火 + 分导的同拍组合预演没有断网: ' + won);
   await page.mouse.move(box.x + 640, box.y + 20); await shot('40-L5-猎杀定格-点火加分导');
+
+  // —— ⚔️ 双人对决：守方设局（拖拽限位）→ 复制战书 → 黑幕交接 → 战书链接直进攻方破壁 → 上半场揭底 → 下半场设局 → 皇冠 → 非法战书回退
+  await page.evaluate(() => { ODUI.G.exec && (ODUI.G.exec.speed = 40); }); await page.waitForFunction(() => ODUI.G.phase !== 'EXEC', null, { timeout: 90000 });
+  await page.click('#bDuel'); await page.waitForTimeout(100); await page.mouse.move(box.x + 640, box.y + 20); await shot('41-对决-守方设局');
+  const arch = id => page.evaluate(i => ODUI.G.hit.arch.find(h => h.id === i), id), surf = deg => page.evaluate(d => ({ x: ODUI.wx(Math.cos(d * Math.PI / 180)), y: ODUI.wy(Math.sin(d * Math.PI / 180)) }), deg);
+  let ha = await arch(3); await page.mouse.move(...at(ha)); await page.mouse.down(); await page.mouse.move(...at(await surf(180)), { steps: 6 }); await shot('42-对决-拖明塔进腹地被限位');
+  await page.mouse.up(); ha = await arch(3); await page.mouse.move(...at(ha)); await page.mouse.down(); await page.mouse.move(...at(await surf(75)), { steps: 6 }); await page.mouse.up();
+  if (await page.evaluate(() => ODUI.G.duel.spec.towers[0]) !== 75) throw new Error('L1 没能拖回 75°');
+  await page.click('#arCopy'); await page.mouse.move(box.x + 640, box.y + 20); await shot('43-对决-复制战书');
+  const code = await page.evaluate(() => /#duel=(.+)$/.exec(document.getElementById('arLink').value)[1]);
+  await page.click('#bGo'); await shot('44-对决-黑幕交接');
+  // 战书链接：换一个新页面直接打开 #duel=…，跳过守方，直进攻方破壁
+  await page.goto('file://' + path.join(__dirname, '..', 'index.html') + '?debug#duel=' + code); await page.waitForTimeout(300);
+  if (await page.evaluate(() => !(ODUI.G.duel && ODUI.G.duel.fromCode && ODUI.G.phase === 'PLAN'))) throw new Error('#duel= 战书没有直进攻方破壁');
+  const DPLAN = { launches: { 1: { deg: 90, speed: 0.3, aim: 0, tick: 0 }, 2: { deg: 170, speed: 0.45, aim: 0, tick: 40 } }, keyframes: [{ id: 1, podId: 1, tick: 30, action: 'FLARE', arg: 0 }, { id: 2, podId: 2, tick: 60, action: 'SILENT', arg: 0 }] };
+  await page.evaluate(p => ODUI.newGame(ODUI.clonePlan(p)), DPLAN); await page.click('#lo-prism [data-pod="2"]'); await page.mouse.move(box.x + 640, box.y + 20); await shot('45-对决-战书破壁-攻方规划态');
+  const strikeDuel = async (act, deg, vault, name) => {
+    await page.click('#bGo'); await phase('HUNT'); await page.waitForTimeout(1900);
+    if (act !== await page.evaluate(() => ODUI.G.hunt.act)) await page.click('#huntSeg [data-act="' + act + '"]');
+    await page.evaluate(d => { ODUI.huntAim(d * Math.PI / 180); }, deg); await page.waitForTimeout(250);
+    if (await page.evaluate(() => ODUI.G.preOutcome) !== 'GRID') throw new Error('对决猎杀预演没有断网');
+    if (name) { await page.mouse.move(box.x + 640, box.y + 20); await shot(name); }
+    await page.click('#bGo'); await fast(); await phase('HARVEST');
+    const ids = await page.evaluate(() => { const w = ODUI.G.real[ODUI.G.real.length - 1], ns = w.grid.nodes; return { core: OD.coreOf(ns).id, vault: ns.findIndex(n => n.content && n.content.type === 'vault') }; });
+    await page.mouse.click(...at(await node(ids.core))); if (vault) { await page.mouse.click(...at(await node(ids.vault))); await page.mouse.click(...at(await node(ids.vault))); }
+    await page.click('#bGo'); await phase('DEBRIEF');
+  };
+  await strikeDuel('VENT', -102, true, '46-对决-猎杀定格-侧抛斩首');
+  await page.mouse.move(box.x + 640, box.y + 20); await shot('47-对决-上半场揭底-满贯夺库');
+  await page.click('#dHalf2'); await page.click('[data-dome="0"] [data-k="T"]'); await page.click('#arN [data-n="3"]'); await page.click('#arAlert');
+  await page.mouse.move(box.x + 640, box.y + 20); await shot('48-对决-下半场-P2设局-3塔快冷');
+  await page.click('#bReset'); await page.click('[data-dome="0"] [data-k="T"]');        // 回到默认布阵（4 塔、无快冷）再扣 TSV：与测好的那一击同一张盘
+  if (await page.evaluate(() => JSON.stringify(ODUI.G.duel.spec)) !== '{"domes":[145,180,215],"towers":[75,285,30,330],"parent":[-1,-1,0,1],"deck":"TSV","alert":0}') throw new Error('下半场布阵没回到默认 + TSV');
+  await page.click('#bGo'); await page.click('#bGo'); await page.evaluate(p => ODUI.newGame(ODUI.clonePlan(p)), DPLAN);
+  await strikeDuel('BURN', -66, false, null);
+  await page.mouse.move(box.x + 640, box.y + 20); await shot('49-对决-下半场揭底-皇冠');
+  const crown = await page.evaluate(() => (document.getElementById('duelCrown') || {}).textContent || ''); console.log('皇冠: ' + crown);
+  await page.goto('file://' + path.join(__dirname, '..', 'index.html') + '?debug#duel=' + code.slice(0, 8) + (code[8] === '0' ? '1' : '0') + code.slice(9)); await page.waitForTimeout(300);
+  await page.mouse.move(box.x + 640, box.y + 20); await shot('50-非法战书-安全回退');
   await browser.close();
   console.log('console errors/warnings: ' + errors.length + (errors.length ? ' :: ' + errors.join(' | ') : ''));
   process.exit(errors.length ? 1 : 0);

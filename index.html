@@ -3084,7 +3084,7 @@ window.addEventListener('hashchange', loadHash);
 window.addEventListener('resize', resize);
 if (window.ResizeObserver) new ResizeObserver(resize).observe(stage);
 requestAnimationFrame(frame);
-if (/[?&](selftest|debug)/.test(window.location.search)) window.ODUI = { G: G, V: V, pump: pump, newGame: newGame, clonePlan: clonePlan, layoutIssues: layoutIssues, wx: wx, wy: wy, tlX: tlX, huntHeading: huntHeading, setHuntArg: setHuntArg, archRefresh: archRefresh, duelStart: duelStart };   // 只给自动化截图用
+if (/[?&](selftest|debug)/.test(window.location.search)) window.ODUI = { G: G, V: V, pump: pump, newGame: newGame, clonePlan: clonePlan, layoutIssues: layoutIssues, wx: wx, wy: wy, tlX: tlX, huntHeading: huntHeading, setHuntArg: setHuntArg, huntAim: function (a) { setHuntArg(a); dirty = true; renderBrief(); }, archRefresh: archRefresh, duelStart: duelStart };   // 只给自动化截图用
 if (/[?&]selftest/.test(window.location.search)) setTimeout(selftest, 400);
 })();
 </script>
