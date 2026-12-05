@@ -165,7 +165,7 @@ const st = OD.settle(3, RB.history, 'GRID', hB3), st2 = OD.settle(3, RB.history,
 T('settle: looting the vault without flattening the substation is not a pass; failure grades F', !st.pass && st.plugins === 1 && st2.pass && st2.funds > 0 && stF.grade === 'F' && !stF.pass && LV.map(l => l.quota).join() === '2,3,3,3,3', 'vault-only score ' + st.score + ' / substation-only score ' + st2.score + ' grade ' + st2.grade);
 
 require('./test-m2')(OD, T, load);
-require('./test-m25')(OD, T);
+require('./test-m25')(OD, T); require('./test-m3')(OD, T);
 
 console.log('DONE pass=' + pass + ' fail=' + fail);
 process.exit(fail ? 1 : 0);

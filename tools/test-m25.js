@@ -140,4 +140,55 @@ module.exports = function (OD, T) {
   const bk = OD.ballistic(OD.maskWorld(OD.buildWorld(5, 'TSV', {})), cmK, 2), hk = events(OD.runMission(OD.buildWorld(5, 'TSV', {}), cmK, true).history, 'EMP_HIT').find(e => e.subject >= 10);
   T('ballistic() also reports each split child\'s landing (same angle and tick as the real impact)', bk.kids && bk.kids.length === 1 && bk.kids[0].type === 'GROUND' && bk.kids[0].angle === hk.cause.angle && bk.kids[0].tick === hk.tick,
     bk.kids ? 'child lands ' + (bk.kids[0].angle / D).toFixed(1) + '° @' + bk.kids[0].tick : 'no kids');
+  // 12) 第 5 关零退化：6 副牌 × start/demo × 不挂/诱饵棱镜/刺客棱镜 × 另一舱挂分导 = 72 局整场哈希，与 5cb5d58 实测摘要相同（对决代码只加不改）
+  const g5 = [];
+  for (const d of OD.DECKS) for (const pk of ['start', 'demo']) for (const plug of [0, 1, 2]) for (const mv of [0, 1]) {
+    const p = JSON.parse(JSON.stringify(L5[pk])); if (plug && p.launches[plug]) p.launches[plug].plug = 'prism'; if (mv) p.launches[plug === 2 ? 1 : 2].plug = 'mirv';
+    const r = OD.runMission(OD.buildWorld(5, d, {}), OD.compilePlan(p, 5)); g5.push(r.outcome + '@' + r.decidedTick + '/' + r.endTick + ':' + OD.hashRange(r.history, 0, r.endTick));
+  }
+  T('level 5 is tick-for-tick identical to 5cb5d58 (72 whole-mission hashes incl. prism and MIRV mixes)', fnv(g5) === 'df312bdf', 'digest ' + fnv(g5));
+
+  // 13) 级联剪枝完整闭环：诱饵南侧拖住 L2/L4；刺客北侧入轨即分导，子弹头砸瘫咽喉塔 L1 → 串联下游 L3 当场断电失明（全程未开一炮）→ 母舱顺黑障走廊点火斩首真核心
+  const CUT = { launches: { 1: { deg: 270, speed: 0.3, aim: 0, tick: 0 }, 2: { deg: 30, speed: 0.3, aim: -30, tick: 0, plug: 'mirv' } },
+    keyframes: [{ id: 1, podId: 1, tick: 30, action: 'FLARE', arg: 0 }, { id: 5, podId: 2, tick: 10, action: 'SPLIT', arg: 45 * D }, { id: 7, podId: 2, tick: 161, action: 'BURN', arg: -174 * D }] };
+  const chain = d => {
+    const R = OD.runMission(OD.buildWorld(5, d, {}), OD.compilePlan(CUT, 5)), H = R.history, hits = events(H, 'EMP_HIT');
+    const kid = hits.find(e => e.subject >= 10), mom = hits.find(e => e.subject === 2), core = OD.coreOf(H[0].grid.nodes).id;
+    const t1 = kid ? kid.tick : 0, l3 = H[t1] && H[t1].grid.nodes[5];
+    return { R, ok: R.outcome === 'GRID' && kid && kid.cause.victims.join() === '3' && mom && mom.tick > t1 && mom.cause.victims.indexOf(core) >= 0 &&
+      l3.alive && !l3.powered && H.every(s => !s.grid.nodes[5].laser.firing) && H[t1].bodies.some(b => b.id === 2 && b.alive) && events(H, 'KILL').every(e => e.subject !== 2),
+      s: d + ' ' + R.outcome + (kid ? ' L1@' + kid.tick : '') + (mom ? ' core@' + mom.tick : '') };
+  };
+  const cS = chain('STV'), cV = chain('SVT');
+  const noSplit = OD.runMission(OD.buildWorld(5, 'STV', {}), OD.compilePlan(Object.assign({}, CUT, { keyframes: CUT.keyframes.filter(k => k.action !== 'SPLIT') }), 5)).outcome;
+  const L5b = Object.assign({}, L5, { edges: [[-1, 3], [-1, 4], [-1, 5], [4, 6]] });           // 对照：L3 改由核心直供，砸 L1 不再让它失明
+  const direct = OD.runMission(OD.buildWorld(L5b, 'STV', {}), OD.compilePlan(CUT, L5b)), kL3 = events(direct.history, 'KILL').find(e => e.subject === 2);
+  T('cascade-cut win: the MIRV child knocks out chokepoint L1 → L3 downstream goes dark and never fires → the mother burns down the blind corridor onto the real core (STV, SVT)',
+    cS.ok && cV.ok, cS.s + ' | ' + cV.s);
+  T('…and the chain is causal: without the SPLIT the same mother dies; with L3 fed straight from the core, L3 shoots the mother down',
+    noSplit === 'FAIL' && direct.outcome === 'FAIL' && !!kL3 && direct.history.some(s => s.grid.nodes[5].laser.firing && s.grid.nodes[5].laser.targetId === 2),
+    'no SPLIT ' + noSplit + ' · L3 direct ' + direct.outcome + (kL3 ? ' (mother killed @' + kL3.tick + ')' : ''));
+
+  // 14) 第 5 关 💎 逆向棱镜 vs 白板：示范定格的一击斩首方向数（6° 一档，BURN + VENT）与整场过热
+  const fan = plug => {
+    const out = [], ohs = [];
+    for (const d of L5.decks) {
+      const p0 = plan5(p => { if (plug) p.launches[plug].plug = 'prism'; });
+      const R = OD.runMission(OD.buildWorld(5, d, {}), OD.compilePlan(p0, 5)), t0 = events(R.history, 'REVEAL').find(e => e.cause.why === 'CABLE').tick;
+      ohs.push(events(R.history, 'OVERHEAT').map(e => R.history[0].grid.nodes[e.subject].name).join('+'));
+      const s0 = R.history[t0], a = s0.bodies.find(b => b.id === 2), core = OD.coreOf(s0.grid.nodes).angle, hd = Math.atan2(a.vy, a.vx); let n = 0;
+      for (const act of ['BURN', 'VENT']) for (let deg = -180; deg < 180; deg += 6) {
+        const u = hd + deg * D; let vx = a.vx, vy = a.vy;
+        if (act === 'BURN') { const dv = C.BURN_IMPULSE / a.mass; vx += Math.cos(u) * dv; vy += Math.sin(u) * dv; } else { const k = C.VENT_EJECT_V * C.BALL_MASS / a.mass; vx -= Math.cos(u) * k; vy -= Math.sin(u) * k; }
+        const r = land(a.x, a.y, vx, vy); if (r === null || Math.abs(OD.wrapPi(r - core)) > C.EMP_ARC) continue;
+        if (OD.runMission(s0, OD.compilePlan(plan5(p => { if (plug) p.launches[plug].plug = 'prism'; p.keyframes.push({ id: 9, podId: 2, tick: t0, action: act, arg: deg * D }); }), 5)).outcome === 'GRID') n++;
+      }
+      out.push(n);
+    }
+    return { n: out, oh: ohs };
+  };
+  const fw = fan(0), fp = fan(1);
+  T('level 5 prism vs white: both clear every deck from the demo freeze; the decoy prism overheats L1 then L3 (white overheats nothing) and never narrows the kill fan, widening it in SVT / VST',
+    fw.n.every(x => x > 0) && fp.n.every((x, i) => x >= fw.n[i]) && fp.n[1] > fw.n[1] && fp.n[3] > fw.n[3] && fw.oh.every(x => x === '') && fp.oh.every(x => x === 'L1+L3'),
+    'white ' + fw.n.join('/') + ' vs prism ' + fp.n.join('/') + ' · overheat ' + (fw.oh[0] || '-') + ' vs ' + fp.oh[0]);
 };
