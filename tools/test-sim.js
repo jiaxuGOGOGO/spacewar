@@ -29,7 +29,7 @@ T('sim core has no RNG, clock or DOM access', !/Math\.random|Date\.|performance\
 
 // 3) 三关共用同一套物理：关卡只是拓扑数据
 const KEYS = 'demo,edges,goal,grades,id,nodes,pods,quota,start,title';
-T('levels are pure topology data: no per-level physics fields', LV.length === 3 && LV.every(l => Object.keys(l).sort().join() === KEYS && l.nodes.every(n => Object.keys(n).sort().join() === 'deg,type')) && Object.isFrozen(LV[0].nodes[0]));
+T('levels are pure topology data: no per-level physics fields', LV.length === 4 && LV.every(l => Object.keys(l).sort().join() === KEYS && l.nodes.every(n => Object.keys(n).sort().join() === 'deg,type')) && Object.isFrozen(LV[0].nodes[0]));
 const lasers = [].concat(...[1, 2, 3].map(n => OD.buildWorld(n, 'A', {}).grid.nodes.filter(x => x.type === 'laser').map(x => x.laser.range + '/' + x.laser.dps)));
 T('every tower in every level has the same range and damage', new Set(lasers).size === 1 && lasers.length === 7, lasers[0] + ' x' + lasers.length);
 const arcs = [];
@@ -162,7 +162,9 @@ const oA = OD.harvestOptions(wA, h0), hA = OD.harvestApply(wA, h0, 4), hB = OD.h
 T('harvest: the unrevealed cloak is "unknown" in both scenarios until one shot is spent on it', JSON.stringify(oA) === JSON.stringify(OD.harvestOptions(wB, h0)) && oA[4].kind === 'unknown' && oA[4].cost === 1 && JSON.stringify(h0) === h0s);
 T('harvest: A = trap destroyed for +30; B = vault needs 2 more shots, unaffordable after also flattening the substation', hA.used === 1 && hA.destroyed[4] && hA.funds === 30 && hB.used === 1 && !hB.destroyed[4] && OD.harvestOptions(wB, hB)[4].cost === 2 && hB2.used === 2 && hB2.plugins === 0 && hB3.used === 3 && hB3.plugins === 1 && !hB3.subDown);
 const st = OD.settle(3, RB.history, 'GRID', hB3), st2 = OD.settle(3, RB.history, 'GRID', OD.harvestApply(wB, h0, 0)), stF = OD.settle(2, OD.runMission(OD.buildWorld(2, 'B', {}), OD.compilePlan(LV[1].start, 2)).history, 'FAIL', null);
-T('settle: looting the vault without flattening the substation is not a pass; failure grades F', !st.pass && st.plugins === 1 && st2.pass && st2.funds > 0 && stF.grade === 'F' && !stF.pass && LV.map(l => l.quota).join() === '2,3,3', 'vault-only score ' + st.score + ' / substation-only score ' + st2.score + ' grade ' + st2.grade);
+T('settle: looting the vault without flattening the substation is not a pass; failure grades F', !st.pass && st.plugins === 1 && st2.pass && st2.funds > 0 && stF.grade === 'F' && !stF.pass && LV.map(l => l.quota).join() === '2,3,3,3', 'vault-only score ' + st.score + ' / substation-only score ' + st2.score + ' grade ' + st2.grade);
+
+require('./test-m2')(OD, T, load);
 
 console.log('DONE pass=' + pass + ' fail=' + fail);
 process.exit(fail ? 1 : 0);

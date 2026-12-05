@@ -78,6 +78,24 @@ const path = require('path'), fs = require('fs');
   await load(3, 'demo'); await page.click('#bGo'); await fast(); await phase('HARVEST'); await shot('13-L3-断电搜刮定格');
   await page.mouse.click(...at(await node(4))); await page.mouse.click(...at(await node(0))); await shot('14-L3-贪婪两难');
   await page.click('#bGo'); await phase('DEBRIEF'); await shot('15-L3-结算');
+
+  // —— 第 4 关（固定一副牌 TSV，好让截图可复现；正式游戏里是界面层掷骰洗牌）
+  await page.evaluate(() => { ODUI.G.forceDeck = 'TSV'; });
+  await page.click('#tabs button:nth-child(4)'); await page.click('#bReset'); await page.mouse.move(box.x + 640, box.y + 20); await shot('16-L4-战前迷雾');
+  await load(4, 'demo'); await page.mouse.move(box.x + 640, box.y + 20); await shot('17-L4-示范预演');
+  await page.click('#bGo'); await page.waitForFunction(() => ODUI.G.view > 108); await page.evaluate(() => { ODUI.G.exec.speed = 0.0001; }); await shot('18-L4-地下电缆升温');
+  await page.evaluate(() => { ODUI.G.exec.speed = 1; }); await phase('HUNT'); await page.waitForTimeout(1900); await shot('19-L4-核心败露猎杀定格');
+  const g = await page.evaluate(() => ({ x: ODUI.G.hit.hunt.x, y: ODUI.G.hit.hunt.y, h: ODUI.G.hunt.heading }));
+  await page.mouse.move(...at(g)); await page.mouse.down();
+  await page.mouse.move(...at({ x: g.x + Math.cos(g.h + 0.5) * 70, y: g.y - Math.sin(g.h + 0.5) * 70 }), { steps: 5 }); await shot('20-L4-猎杀拖拽中');
+  await page.mouse.move(...at({ x: g.x + Math.cos(g.h) * 70, y: g.y - Math.sin(g.h) * 70 }), { steps: 5 }); await page.mouse.up(); await shot('21-L4-致命一击已瞄准');
+  await page.click('#bGo'); await page.waitForFunction(() => ODUI.G.fx.flashFrom > 0, null, { timeout: 30000 }); await page.waitForTimeout(260); await shot('22-L4-致命一击断网');
+  await fast(); await phase('HARVEST'); await shot('23-L4-断电搜刮');
+  await page.mouse.click(...at(await node(1))); await page.mouse.click(...at(await node(2))); await shot('24-L4-撬开金库');
+  await page.click('#bGo'); await phase('DEBRIEF'); await shot('25-L4-夺得逆向棱镜');
+  await page.click('#dAlert'); await load(4, 'demo'); await page.mouse.move(box.x + 640, box.y + 20); await shot('26-L4-高警戒简报-棱镜挂诱饵');
+  await page.click('#bGo'); await page.waitForFunction(() => ODUI.G.view > 100); await page.evaluate(() => { ODUI.G.exec.speed = 0.0001; }); await shot('27-L4-激光橙白反烧');
+  await page.evaluate(() => { ODUI.G.exec.speed = 1; }); await page.waitForFunction(() => ODUI.G.view > 112); await page.evaluate(() => { ODUI.G.exec.speed = 0.0001; }); await shot('28-L4-棱镜烧瘫L1');
   await browser.close();
   console.log('console errors/warnings: ' + errors.length + (errors.length ? ' :: ' + errors.join(' | ') : ''));
   process.exit(errors.length ? 1 : 0);

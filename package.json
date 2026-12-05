@@ -1,14 +1,13 @@
 {
   "name": "orbital-deception",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
-  "description": "轨道诡道：太阳系打击链 · M1.5（单文件 HTML5 Canvas，零依赖）",
+  "description": "轨道诡道：太阳系打击链 · M2（单文件 HTML5 Canvas，零依赖）",
   "scripts": {
     "test": "node tools/test-sim.js",
     "selftest": "node tools/selftest.js",
     "shots": "node tools/shots.js",
     "solve": "node tools/solve.js",
-    "proto": "node tools/proto-m2.js",
     "serve": "python3 -m http.server 8080 --bind 0.0.0.0"
   }
 }
