@@ -8,6 +8,7 @@
     "selftest": "node tools/selftest.js",
     "shots": "node tools/shots.js",
     "solve": "node tools/solve.js",
+    "proto": "node tools/proto-m2.js",
     "serve": "python3 -m http.server 8080 --bind 0.0.0.0"
   }
 }
