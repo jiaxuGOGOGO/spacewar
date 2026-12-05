@@ -50,10 +50,10 @@ M3（v0.5.0）。单文件 HTML5 Canvas，原生 JS，零依赖，零美术资�
 ## 测试
 
 ```bash
-npm test             # 模拟核心断言（Node，直接从 index.html 抽取 sim-core，不复制代码）
+npm test             # 模拟核心断言（Node，直接从 index.html 抽取 sim-core，不复制代码；91 条，约 6 秒）
 npm run solve -- 2   # 解空间求解器：统计第 2 关 裸射 / 只憋气 / 侧抛 的胜局数（可加 fine、KEY=VAL 覆盖常数）
 npm run selftest     # 无头 Chromium 1280×720 打开 index.html?selftest，合成指针事件走完五关全流程
-npm run shots        # 真实鼠标事件走一遍各状态，40 张整页截图存到 .tools-tmp/shots/
+npm run shots        # 真实鼠标事件走一遍各状态，50 张整页截图存到 .tools-tmp/shots/（含 ⚔️ 对决 41–50）
 ```
 
 `selftest` 和 `shots` 需要一个无头浏览器，装在被 git 忽略的 `.tools-tmp/` 里（约 300 MB，不是游戏的依赖）：
