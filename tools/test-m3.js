@@ -7,8 +7,9 @@ module.exports = function (OD, T) {
   const KINDS = { S: 'substation', T: 'trap', V: 'vault' };
 
   // 0) 常数：护栏数值与「电缆光晕最多 26° 永远碰不到穹顶」的余量
-  T('duel guard rails: domes 110°–250° pairwise ≥ 35°; towers ≥ 35° from any dome (cable halo is 26°), pairwise ≥ 45°, never inside the dome span; ≥ 2 root towers',
-    DU.DOME_LO === 110 && DU.DOME_HI === 250 && DU.DOME_GAP === 35 && DU.TOWER_DOME === 35 && DU.TOWER_DOME > 26 && DU.TOWER_GAP === 45 && DU.MIN_ROOTS === 2 && Object.isFrozen(DU));
+  T('duel guard rails: domes 110°–250° pairwise ≥ 35°; towers outside the night corridor (105°, 255°), ≥ 35° from any dome (cable halo is 26°), pairwise ≥ 45°; 2–3 root towers',
+    DU.DOME_LO === 110 && DU.DOME_HI === 250 && DU.DOME_GAP === 35 && DU.TOWER_DOME === 35 && DU.TOWER_DOME > 26 && DU.TOWER_GAP === 45 && DU.MIN_ROOTS === 2 && DU.MAX_ROOTS === 3 &&
+    DU.NIGHT_LO === 105 && DU.NIGHT_HI === 255 && Object.isFrozen(DU));
 
   // 1) 抽 4000 份随机布阵，只留合法的：每份都编译成标准关卡 → buildWorld → 无环、全连通、开局全塔带电；6 副底牌在 maskWorld 下逐字节相同
   const legal = [];
@@ -80,8 +81,8 @@ module.exports = function (OD, T) {
     bad('one root only', sp => { sp.parent = [-1, 0, 0, 0]; }),
     bad('dome out of sector', sp => { sp.domes = [100, 180, 215]; }),
     bad('domes 20° apart', sp => { sp.domes = [145, 165, 215]; }),
-    bad('tower inside the dome span', sp => { sp.towers[0] = 200; }),
-    bad('tower hugging a dome', sp => { sp.towers[0] = 115; sp.domes = [145, 180, 215]; }),
+    bad('tower inside the night corridor', sp => { sp.towers[0] = 200; }),
+    bad('tower hugging a dome', sp => { sp.towers[0] = 90; sp.domes = [110, 180, 250]; }),
     bad('angle ≥ 360', sp => { sp.towers[0] = 400; }),
   ];
   const why = cases.map(([n, r]) => n + '→' + (r.ok ? 'OK!' : r.why));
@@ -90,17 +91,82 @@ module.exports = function (OD, T) {
   const forged = []; for (const c of '0123456789abcdefghijklmnopqrstuvwxyz') { const b = good.slice(0, -2) + c; forged.push(OD.duelDecode(b + sum(b))); }   // 重新签过名的伪造码：暗扣位遍历 36 种
   const junk = ['', 'hello', 'A' + good.slice(1, -1), good + 'x', good.toUpperCase(), good.slice(0, 8) + '_' + good.slice(9), null];
   const jr = junk.map(c => OD.duelDecode(c));
-  T('tampered codes are rejected by the same checker: stacked / clustered towers, cycles, child-of-child, < 2 roots, out-of-sector or squeezed domes, towers in the core span or hugging a dome, out-of-range angles',
-    cases.every(([, r]) => !r.ok) && cases[0][1].why === 'TOWER_GAP' && cases[2][1].why === 'CHAIN' && cases[3][1].why === 'CHAIN' && cases[5][1].why === 'ROOTS' && cases[6][1].why === 'DOME_SECTOR' && cases[8][1].why === 'TOWER_CORE' && cases[9][1].why === 'TOWER_DOME',
+  T('tampered codes are rejected by the same checker: stacked / clustered towers, cycles, child-of-child, < 2 roots, out-of-sector or squeezed domes, towers in the night corridor or hugging a dome, out-of-range angles',
+    cases.every(([, r]) => !r.ok) && cases[0][1].why === 'TOWER_GAP' && cases[2][1].why === 'CHAIN' && cases[3][1].why === 'CHAIN' && cases[5][1].why === 'ROOTS' && cases[6][1].why === 'DOME_SECTOR' && cases[8][1].why === 'TOWER_NIGHT' && cases[9][1].why === 'TOWER_DOME',
     why.join(' · '));
-  T('…and so are hand-edited strings: a flipped character fails the checksum, junk / truncated codes fail the format; a re-signed forgery decodes to exactly 12 deck×alert values and rejects the other 24 as DECK',
-    !OD.duelDecode(flip).ok && OD.duelDecode(flip).why === 'CHECKSUM' && jr.every(r => !r.ok) && forged.filter(r => r.ok).length === 12 && forged.filter(r => r.why === 'DECK').length === 24,
+  T('…and so are hand-edited strings: a flipped character fails the checksum, junk / truncated codes fail the format; a re-signed forgery of the 4-tower default decodes to exactly the 6 no-alert decks, rejects the 6 alert variants as ALERT and the other 24 as DECK',
+    !OD.duelDecode(flip).ok && OD.duelDecode(flip).why === 'CHECKSUM' && jr.every(r => !r.ok) && forged.filter(r => r.ok).length === 6 && forged.filter(r => r.why === 'ALERT').length === 6 && forged.filter(r => r.why === 'DECK').length === 24,
     jr.map(r => r.why).join(',') + ' · forged ok ' + forged.filter(r => r.ok).length + '/36');
   const six = OD.DECKS.map(dk => OD.duelEncode(Object.assign({}, sp0, { deck: dk })));
   T('the deck is not readable from a #duel= link: the 6 decks give 6 different codes that share the whole geometry part and differ only in one scrambled character',
     new Set(six).size === 6 && six.every(c => c.slice(0, -2) === six[0].slice(0, -2)), six.join(' '));
   // 合法布阵的直接校验（不过编码）：三 / 四塔都可行；最紧的四塔布阵也放得下
-  T('both 3- and 4-tower layouts are always placeable: the widest dome span (110°–250°) still leaves room for 4 towers ≥ 45° apart',
-    OD.duelCheck({ domes: [110, 180, 250], towers: [75, 285, 30, 330], parent: [-1, -1, 0, -1], deck: 'STV', alert: 1 }) === '' &&
-    OD.duelCheck({ domes: [145, 180, 215], towers: [75, 285, 0], parent: [-1, -1, -1], deck: 'VTS', alert: 0 }) === '');
+  T('both 3- and 4-tower layouts are always placeable: the widest dome span (110°–250°) still leaves room for 4 towers ≥ 45° apart, and 3 towers may run fast-cool',
+    OD.duelCheck({ domes: [110, 180, 250], towers: [75, 285, 30, 330], parent: [-1, -1, 0, -1], deck: 'STV', alert: 0 }) === '' &&
+    OD.duelCheck({ domes: [145, 180, 215], towers: [75, 285, 0], parent: [-1, -1, -1], deck: 'VTS', alert: 1 }) === '');
+
+  // 5) v0.6.0 护栏：夜廊锁与零和取舍
+  const sq = { domes: [110, 145, 180], towers: [75, 285, 215], parent: [-1, -1, -1], deck: 'STV', alert: 0 };
+  const sqSouth = { domes: [180, 215, 250], towers: [75, 285, 145], parent: [-1, -1, -1], deck: 'STV', alert: 0 };
+  const edge = [104, 105, 106, 254, 255, 256].map(a => OD.duelCheck({ domes: [145, 180, 215], towers: [a, a < 180 ? 330 : 30, a < 180 ? 30 : 330].map((x, i) => i ? x : a), parent: [-1, -1, -1], deck: 'STV', alert: 0 }) || 'ok');
+  T('(a) night-corridor lock: domes packed to 110°/145°/180° no longer open a tower slot at 215° (nor 180°/215°/250° at 145°) — the (105°, 255°) corridor is closed regardless of dome packing; 105° / 255° themselves stay legal',
+    OD.duelCheck(sq) === 'TOWER_NIGHT' && OD.duelCheck(sqSouth) === 'TOWER_NIGHT' && edge.join() === 'ok,ok,TOWER_NIGHT,TOWER_NIGHT,ok,ok', 'edges 104/105/106/254/255/256 → ' + edge.join(','));
+  const four = { domes: [145, 180, 215], towers: [75, 285, 30, 330], parent: [-1, -1, -1, -1], deck: 'STV', alert: 0 };
+  T('(b) substation 3-port limit: 4 towers on 4 direct roots is rejected (ROOTS), 4 towers + fast-cool is rejected (ALERT); 3 direct roots + fast-cool and 4 towers with one series child are legal',
+    OD.duelCheck(four) === 'ROOTS' && OD.duelCheck(Object.assign({}, four, { parent: [-1, -1, 0, 1], alert: 1 })) === 'ALERT' &&
+    OD.duelCheck(Object.assign({}, four, { parent: [-1, -1, -1, 0] })) === '' && OD.duelCheck({ domes: [145, 180, 215], towers: [75, 285, 0], parent: [-1, -1, -1], deck: 'STV', alert: 1 }) === '' &&
+    !OD.duelDecode(OD.duelEncode(four)).ok && OD.duelDecode(OD.duelEncode(four)).why === 'ROOTS');
+
+  // 6) 🎲 诡道盲盒：30 份，三套模板都出现，每份都过 duelCheck、战书往返无损、6 副底牌在 maskWorld 下不可区分；模板的诈术结构确实成立
+  let bs = 777; const brand = () => { bs = (Math.imul(bs, 1103515245) + 12345) >>> 0; return (bs >>> 8) / 16777216; };
+  const boxes = []; for (let i = 0; i < 30; i++) boxes.push(OD.duelRandom(brand));
+  const archN = {}; let boxOk = 0, boxMask = 0, shapeOk = 0, rtBox = 0;
+  for (const g of boxes) {
+    const sp = g.spec, L = OD.duelLevel(sp); archN[g.arch] = (archN[g.arch] || 0) + 1;
+    if (OD.duelCheck(sp) === '') boxOk++;
+    const back = OD.duelDecode(OD.duelEncode(sp)); if (back.ok && JSON.stringify(back.spec) === JSON.stringify(sp)) rtBox++;
+    if (new Set(OD.DECKS.map(dk => JSON.stringify(OD.maskWorld(OD.buildWorld(L, dk, { alert: !!sp.alert }))))).size === 1) boxMask++;
+    // 结构按南北两翼数塔：北 = 0°–180°，南 = 180°–360°；穹顶 0 永远在北翼、穹顶 2 永远在南翼（镜像时底牌跟着穹顶一起换边）
+    const side = t => Math.sin(t * D) > 0 ? 'N' : 'S', dside = i => i === 0 ? 'N' : i === 2 ? 'S' : '', cnt = sd => sp.towers.filter(t => side(t) === sd).length;
+    const si = sp.deck.indexOf('S'), ti = sp.deck.indexOf('T'), vi = sp.deck.indexOf('V'), kids = sp.parent.map((q, i) => q >= 0 ? i : -1).filter(i => i >= 0);
+    const S_ = dside(si), other = S_ === 'N' ? 'S' : 'N';
+    if (g.arch === 'FORT' && sp.towers.length === 4 && kids.length === 1 && S_ && cnt(S_) === 1 && cnt(other) === 3 && kids.every(k => side(sp.towers[k]) === other) && dside(si === 0 ? 2 : 0) === other) shapeOk++;
+    else if (g.arch === 'FUNNEL' && sp.towers.length === 3 && sp.alert === 1 && dside(ti) && cnt(dside(ti)) === 0) shapeOk++;
+    else if (g.arch === 'WEB' && sp.towers.length === 4 && kids.length === 2 && sp.parent[kids[0]] === sp.parent[kids[1]] && S_ && dside(vi) === other && cnt(S_) === 3 && cnt(other) === 1 &&
+      kids.concat([sp.parent[kids[0]]]).every(k => side(sp.towers[k]) === S_)) shapeOk++;
+  }
+  T('(c) 🎲 blind box: 30 zero-solver layouts cover all 3 bluff templates (empty-fort / trap-funnel / series-web), every one passes duelCheck and round-trips as a #duel= code, the 6 decks stay indistinguishable in maskWorld, and each layout keeps its bluff shape',
+    Object.keys(archN).length === 3 && boxOk === 30 && rtBox === 30 && boxMask === 30 && shapeOk === 30, JSON.stringify(archN) + ' · legal ' + boxOk + ' · masked ' + boxMask + ' · shape ' + shapeOk + ' · e.g. ' + OD.duelEncode(boxes[0].spec));
+
+  // 7) #replay=：一局完整的 第一阶段 → 猎杀定格 → 搜刮 由界面同一串调用手算一遍，再与 回放码 → replayRun 逐位比对
+  const rc = OD.duelEncode(sp0.deck === 'STV' ? sp0 : Object.assign({}, sp0, { deck: 'STV' })), spR = OD.duelDecode(rc).spec, LR = OD.duelLevel(spR);
+  const P1 = { launches: { 1: { deg: 90, speed: 0.3, aim: 0, tick: 0 }, 2: { deg: 170, speed: 0.45, aim: 0, tick: 40, plug: 'mirv' } }, keyframes: [{ id: 1, podId: 1, tick: 30, action: 'FLARE', arg: 0 }, { id: 2, podId: 2, tick: 60, action: 'SILENT', arg: 0 }] };
+  const real0 = OD.buildWorld(LR, spR.deck, {}), a1 = OD.runMission(real0, OD.compilePlan(P1, LR)), t0 = OD.huntTick(a1.history);
+  const hk = { id: 9991, podId: 2, tick: t0, action: 'VENT', arg: Math.round(-102) * D };
+  const a2 = OD.runMission(a1.history[t0], OD.compilePlan({ launches: P1.launches, keyframes: P1.keyframes.concat([hk]) }, LR)), HH = a1.history.slice(0, t0).concat(a2.history);
+  const W = HH[HH.length - 1], ci = OD.coreOf(W.grid.nodes).id, vi = W.grid.nodes.findIndex(n => n.content && n.content.type === 'vault');
+  let HV = OD.harvestInit(LR); for (const id of [ci, vi, vi]) HV = OD.harvestApply(W, HV, id);
+  const liveRes = OD.settle(LR, HH, a2.outcome, HV);
+  const rec = { code: rc, mount: { 2: 'mirv' }, launches: { 1: { deg: 90, speed: 0.3, aim: 0, tick: 0 }, 2: { deg: 170, speed: 0.45, aim: 0, tick: 40 } }, kfs: [{ podId: 1, tick: 30, action: 'FLARE', arg: 0 }, { podId: 2, tick: 60, action: 'SILENT', arg: 0 }],
+    hunt: [{ action: 'VENT', arg: hk.arg }], picks: [ci, vi, vi], arch: '' };
+  const link = OD.replayEncode(rec), dec = OD.replayDecode(link), rr = dec.ok ? OD.replayRun(dec.rec) : null;
+  T('(d) #replay= round-trip of a full phase1 → HUNT → harvest raid reproduces the exact final score, grade, outcome, harvest and whole-run hash bit-for-bit',
+    t0 > 0 && a2.outcome === 'GRID' && HV.plugins === 1 && dec.ok && JSON.stringify(dec.rec) === JSON.stringify(rec) && rr.t0 === t0 && rr.outcome === a2.outcome && rr.result.score === liveRes.score && rr.result.grade === liveRes.grade &&
+    JSON.stringify(rr.harvest) === JSON.stringify(HV) && rr.history.length === HH.length && OD.hashRange(rr.history, 0, HH.length - 1) === OD.hashRange(HH, 0, HH.length - 1) && OD.replayEncode(dec.rec) === link,
+    'hunt@' + t0 + ' · ' + liveRes.score + ' ' + liveRes.grade + ' · ' + link.length + ' chars');
+  const flipR = link.slice(0, 20) + (link[20] === 'A' ? 'B' : 'A') + link.slice(21);
+  const b64 = j => Buffer.from(j).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const forgeR = arr => { const j = JSON.stringify(arr); let h = 0x811c9dc5; for (let i = 0; i < j.length; i++) { h ^= j.charCodeAt(i); h = Math.imul(h, 0x01000193); } return b64(j) + '.' + (h >>> 0).toString(36); };
+  const base = JSON.parse(Buffer.from(link.split('.')[0].replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString());
+  const evil = [
+    ['re-signed stacked-tower board', forgeR([1, OD.duelEncode(Object.assign({}, sp0, { towers: [75, 75, 30, 330] })), '-m', base[3], base[4], base[5], base[6], ''])],
+    ['re-signed 4T + alert board', forgeR([1, OD.duelEncode(Object.assign({}, sp0, { alert: 1 })), '-m', base[3], base[4], base[5], base[6], ''])],
+    ['re-signed unknown action', forgeR([1, rc, '-m', base[3], [[1, 30, 99, 0]], base[5], base[6], ''])],
+    ['re-signed bad archetype', forgeR([1, rc, '-m', base[3], base[4], base[5], base[6], 'NOPE'])],
+    ['re-signed same plugin twice', forgeR([1, rc, 'mm', base[3], base[4], base[5], base[6], ''])],
+  ];
+  const er = evil.map(([n, c]) => n + '→' + (OD.replayDecode(c).ok ? 'OK!' : OD.replayDecode(c).why));
+  T('#replay= codes are tamper-checked: a flipped character fails the checksum, junk fails the format, and re-signed forgeries (illegal board, unknown action / archetype, a plugin mounted twice) are rejected field by field',
+    !OD.replayDecode(flipR).ok && ['', 'x', link + 'x', link.split('.')[0], null].every(c => !OD.replayDecode(c).ok) && evil.every(([, c]) => !OD.replayDecode(c).ok) && OD.replayDecode(evil[0][1]).why === 'TOWER_GAP' && OD.replayDecode(evil[1][1]).why === 'ALERT' && OD.replayDecode(forgeR(base)).ok,
+    'flip→' + OD.replayDecode(flipR).why + ' · ' + er.join(' · '));
 };

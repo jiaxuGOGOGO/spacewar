@@ -135,7 +135,7 @@ const path = require('path'), fs = require('fs');
   await page.evaluate(() => { ODUI.G.exec && (ODUI.G.exec.speed = 40); }); await page.waitForFunction(() => ODUI.G.phase !== 'EXEC', null, { timeout: 90000 });
   await page.click('#bDuel'); await page.waitForTimeout(100); await page.mouse.move(box.x + 640, box.y + 20); await shot('41-对决-守方设局');
   const arch = id => page.evaluate(i => ODUI.G.hit.arch.find(h => h.id === i), id), surf = deg => page.evaluate(d => ({ x: ODUI.wx(Math.cos(d * Math.PI / 180)), y: ODUI.wy(Math.sin(d * Math.PI / 180)) }), deg);
-  let ha = await arch(3); await page.mouse.move(...at(ha)); await page.mouse.down(); await page.mouse.move(...at(await surf(180)), { steps: 6 }); await shot('42-对决-拖明塔进腹地被限位');
+  let ha = await arch(3); await page.mouse.move(...at(ha)); await page.mouse.down(); await page.mouse.move(...at(await surf(180)), { steps: 6 }); await shot('42-对决-拖明塔进夜廊被限位');
   await page.mouse.up(); ha = await arch(3); await page.mouse.move(...at(ha)); await page.mouse.down(); await page.mouse.move(...at(await surf(75)), { steps: 6 }); await page.mouse.up();
   if (await page.evaluate(() => ODUI.G.duel.spec.towers[0]) !== 75) throw new Error('L1 没能拖回 75°');
   await page.click('#arCopy'); await page.mouse.move(box.x + 640, box.y + 20); await shot('43-对决-复制战书');
@@ -159,8 +159,13 @@ const path = require('path'), fs = require('fs');
   };
   await strikeDuel('VENT', -102, true, '46-对决-猎杀定格-侧抛斩首');
   await page.mouse.move(box.x + 640, box.y + 20); await shot('47-对决-上半场揭底-满贯夺库');
-  await page.click('#dHalf2'); await page.click('[data-dome="0"] [data-k="T"]'); await page.click('#arN [data-n="3"]'); await page.click('#arAlert');
+  await page.click('#dRec');
+  const replayCode = await page.evaluate(() => (/#replay=(\S+)$/.exec(document.getElementById('dLink').value) || [])[1]);
+  if (!replayCode) throw new Error('🎬 复制回放没有生成 #replay= 链接');
+  await page.click('#dHalf2'); await page.click('[data-dome="0"] [data-k="T"]'); await page.click('#arN [data-n="3"]'); await page.click('[data-tower="2"] [data-p="-1"]'); await page.click('#arAlert');   // 3 塔全直连（3 个口占满）+ 快冷
   await page.mouse.move(box.x + 640, box.y + 20); await shot('48-对决-下半场-P2设局-3塔快冷');
+  await page.click('#arN [data-n="4"]'); await page.mouse.move(box.x + 640, box.y + 20); await shot('51-对决-3T转4T-自动关快冷挂子塔');
+  if (await page.evaluate(() => { const sp = ODUI.G.duel.spec; return sp.alert !== 0 || sp.parent[3] < 0 || OD.duelCheck(sp) !== ''; })) throw new Error('3T→4T 没有自动关快冷 / 挂子塔');
   await page.click('#bReset'); await page.click('[data-dome="0"] [data-k="T"]');        // 回到默认布阵（4 塔、无快冷）再扣 TSV：与测好的那一击同一张盘
   if (await page.evaluate(() => JSON.stringify(ODUI.G.duel.spec)) !== '{"domes":[145,180,215],"towers":[75,285,30,330],"parent":[-1,-1,0,1],"deck":"TSV","alert":0}') throw new Error('下半场布阵没回到默认 + TSV');
   await page.click('#bGo'); await page.click('#bGo'); await page.evaluate(p => ODUI.newGame(ODUI.clonePlan(p)), DPLAN);
@@ -169,6 +174,21 @@ const path = require('path'), fs = require('fs');
   const crown = await page.evaluate(() => (document.getElementById('duelCrown') || {}).textContent || ''); console.log('皇冠: ' + crown);
   await page.goto('file://' + path.join(__dirname, '..', 'index.html') + '?debug#duel=' + code.slice(0, 8) + (code[8] === '0' ? '1' : '0') + code.slice(9)); await page.waitForTimeout(300);
   await page.mouse.move(box.x + 640, box.y + 20); await shot('50-非法战书-安全回退');
+  // —— 🎲 诡道盲盒：固定一个种子（只换掉界面层的 Math.random，截图可复现），1 键进单人破壁 → 一镜到底 → 揭底卡
+  await page.goto('file://' + path.join(__dirname, '..', 'index.html') + '?debug'); await page.waitForTimeout(200);
+  await page.evaluate(() => { let s = 20261206; Math.random = () => { s = (Math.imul(s, 1103515245) + 12345) >>> 0; return (s >>> 8) / 16777216; }; });
+  await page.click('#bBox'); await page.mouse.move(box.x + 640, box.y + 20); await shot('52-诡道盲盒-单人破壁规划态');
+  console.log('盲盒: ' + await page.evaluate(() => ODUI.G.duel.box + ' ' + OD.duelEncode(ODUI.G.duel.spec)));
+  await page.click('#bGo'); await page.waitForFunction(() => { const G = ODUI.G; if (G.exec) G.exec.speed = 6; if (G.phase === 'HUNT') document.getElementById('bGo').click(); if (G.phase === 'HARVEST') document.getElementById('bGo').click(); return G.phase === 'DEBRIEF'; }, null, { timeout: 60000, polling: 50 });
+  await page.mouse.move(box.x + 640, box.y + 20); await shot('53-诡道盲盒-揭底卡-诈术名');
+  // —— 🎬 #replay= 全知回放：X 光从第 0 拍起 → 猎杀定格照录 → 搜刮 → 揭底卡 → 接管推演
+  await page.goto('file://' + path.join(__dirname, '..', 'index.html') + '?debug#replay=' + replayCode); await page.waitForTimeout(150);
+  await page.waitForFunction(() => ODUI.G.view > 60); await page.evaluate(() => { ODUI.G.exec.speed = 0.0001; }); await page.mouse.move(box.x + 640, box.y + 20); await shot('54-全知回放-X光透视起播');
+  await page.evaluate(() => { ODUI.G.exec.speed = 1; }); await page.waitForFunction(() => ODUI.G.exec.phases.indexOf('HUNT') >= 0 && ODUI.G.phase === 'EXEC', null, { timeout: 30000 });
+  await page.waitForTimeout(300); await page.evaluate(() => { ODUI.G.exec.speed = 0.0001; }); await shot('55-全知回放-猎杀定格照录不停顿');
+  await page.evaluate(() => { ODUI.G.exec.speed = 6; }); await phase('DEBRIEF'); await page.mouse.move(box.x + 640, box.y + 20); await shot('56-全知回放-揭底卡');
+  await page.click('#dTake'); await page.mouse.move(box.x + 640, box.y + 20); await shot('57-接管推演-可编辑破壁');
+  if (await page.evaluate(() => !(ODUI.G.phase === 'PLAN' && ODUI.G.duel.mode === 'take'))) throw new Error('接管推演没有进入可编辑破壁');
   await browser.close();
   console.log('console errors/warnings: ' + errors.length + (errors.length ? ' :: ' + errors.join(' | ') : ''));
   process.exit(errors.length ? 1 : 0);
